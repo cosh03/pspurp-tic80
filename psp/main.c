@@ -37,6 +37,7 @@
 PSP_MODULE_INFO("TIC80", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048);
+PSP_MAIN_THREAD_STACK_SIZE_KB(512);   // Lua parser/compiler recursion on big carts
 
 #ifndef PSP_GIT_VERSION
 #define PSP_GIT_VERSION "dev"
@@ -632,6 +633,7 @@ int main(int argc, char* argv[]) {
 
 	int size = 0;
 	void* cart = read_file(cart_path, &size);
+	lr_printf("milestone", "cart_read bytes=%d", size);
 	if (!cart) {
 		char m[400];
 		snprintf(m, sizeof m, "Could not read the cart:\n%s", cart_path);
@@ -639,11 +641,13 @@ int main(int argc, char* argv[]) {
 	}
 	tic = tic80_create(RATE, TIC80_PIXEL_COLOR_RGBA8888);
 	if (!tic) psp_fatal("Out of memory (TIC-80 core)", "oom");
+	lr_milestone("core_created");
 	tic->callback.trace = on_trace;
 	tic->callback.error = on_error;
 	tic->callback.exit = on_cart_exit;
 	tic80_load(tic, cart, size);
 	free(cart);
+	lr_milestone("cart_parsed");
 	{	// the "script:" tag (any comment style); TIC-80 runs untagged carts as Lua
 		const char* code = ((tic_mem*)tic)->cart.code.data;
 		const char* t = strstr(code, "script:");
@@ -676,6 +680,7 @@ int main(int argc, char* argv[]) {
 	          (unsigned)sceKernelMaxFreeMemSize() / 1024);
 
 	audio_start();
+	lr_milestone("audio_started");
 	counter_base = sceKernelGetSystemTimeWide();
 
 	unsigned int next_vcount = sceDisplayGetVcount();
@@ -706,12 +711,15 @@ int main(int argc, char* argv[]) {
 		tic80_input in = read_input();
 		counter_calls = 0;
 		// a late tick skips the screen conversion + GE draw (the cart still runs every tick)
+		if (first) lr_milestone("first_tick_start");   // compiles the code + runs the cart's top level, then TIC()
 		tic80_tick_noblit(tic, in, counter, freq);
+		if (first) lr_milestone(cart_error ? "first_tick_error" : "first_tick_done");
 		if (cart_error == 2) { lr_line("oom", "Lua: not enough memory"); psp_fatal(error_text, "oom"); }
 		if (cart_error) psp_fatal(error_text, "error");
 		if (first || !late) {
 			uint32_t p0 = sceKernelGetSystemTimeLow();
 			video_present();
+			if (first) lr_milestone("first_present");
 			present_us += sceKernelGetSystemTimeLow() - p0;
 		} else {
 			draw_skips++;

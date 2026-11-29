@@ -156,7 +156,11 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             if((s32)(end - ptr) < (s32)sizeof(Chunk))
                 break;
 
-            const Chunk* chunk = (Chunk*)ptr;
+            // chunks sit at any byte offset: copy the header (a u32 bitfield load from an odd address is an
+            // address error on MIPS, e.g. the PSP)
+            Chunk chunkHeader;
+            memcpy(&chunkHeader, ptr, sizeof chunkHeader);
+            const Chunk* chunk = &chunkHeader;
             ptr += sizeof(Chunk);
 
             switch(chunk->type)
@@ -203,7 +207,11 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             if((s32)(end - ptr) < (s32)sizeof(Chunk))
                 break;
 
-            const Chunk* chunk = (Chunk*)ptr;
+            // chunks sit at any byte offset: copy the header (a u32 bitfield load from an odd address is an
+            // address error on MIPS, e.g. the PSP)
+            Chunk chunkHeader;
+            memcpy(&chunkHeader, ptr, sizeof chunkHeader);
+            const Chunk* chunk = &chunkHeader;
             ptr += sizeof(Chunk);
 
             switch(chunk->type)
