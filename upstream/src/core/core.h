@@ -165,7 +165,7 @@ typedef struct
         s32 l, t, r, b;
     } clip;
 
-#if defined(BUILD_RENDER_CACHE)
+#if defined(BUILD_RENDER_CACHE) || defined(__PSP__)
     bool has_scn;
     bool has_bdr;
 #endif

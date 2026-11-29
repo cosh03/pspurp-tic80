@@ -1,0 +1,9 @@
+*.o
+*.d
+*.elf
+*.PBP
+.chk/
+psp/gen/
+upstream/src/build/
+out/
+PARAM.SFO

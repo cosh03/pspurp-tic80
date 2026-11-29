@@ -30,10 +30,30 @@
 
 extern bool parse_note(const char* noteStr, s32* note, s32* octave);
 
+#if defined(__PSP__)
+// PSP: API arguments are read straight from the call frame when they are plain numbers (no index2addr +
+// lua_tonumberx per argument); anything else takes the normal path
+#include "lstate.h"
+#include "lobject.h"
+static inline s32 getLuaNumber(lua_State* lua, s32 index)
+{
+    if(index > 0)
+    {
+        const TValue* o = lua->ci->func + index;
+        if(o < lua->top)
+        {
+            if(ttisinteger(o)) return (s32)ivalue(o);
+            if(ttisfloat(o)) return (s32)fltvalue(o);
+        }
+    }
+    return (s32)lua_tonumber(lua, index);
+}
+#else
 static inline s32 getLuaNumber(lua_State* lua, s32 index)
 {
     return (s32)lua_tonumber(lua, index);
 }
+#endif
 
 // The packed fill color uses the whole 32-bit range; an s32 intermediate would
 // saturate where the value has the top bit set.
@@ -1589,7 +1609,13 @@ static s32 lua_time(lua_State* lua)
     tic_core* core = getLuaCore(lua);
     tic_mem* tic = (tic_mem*)core;
 
+#if defined(__PSP__)
+    // PSP: no soft-float doubles; the player's counter is in microseconds since the cart started
+    u64 d = core->data->counter(core->data->data) - core->data->start;
+    lua_pushnumber(lua, (lua_Number)((float)(u32)(d >> 32) * 4294967.296f + (float)(u32)d * 0.001f));
+#else
     lua_pushnumber(lua, core->api.time(tic));
+#endif
 
     return 1;
 }
@@ -2171,7 +2197,7 @@ void luaapi_boot(tic_mem* tic)
         else
             lua_pop(lua, 1);
 
-#if defined(BUILD_RENDER_CACHE)
+#if defined(BUILD_RENDER_CACHE) || defined(__PSP__)
         lua_getglobal(lua, SCN_FN);
         bool has_scn = lua_isfunction(lua, -1);
         lua_pop(lua, 1);

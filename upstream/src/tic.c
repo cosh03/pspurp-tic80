@@ -141,3 +141,24 @@ TIC80_API void tic80_delete(tic80* tic)
     tic_mem* mem = (tic_mem*)tic;
     tic_core_close(mem);
 }
+
+// PSP: a tick without the screen conversion (the player skips it when it runs late)
+TIC80_API void tic80_tick_noblit(tic80* tic, tic80_input input, CounterCallback counter, FreqCallback freq)
+{
+    tic_mem* mem = (tic_mem*)tic;
+
+    mem->ram->input = input;
+
+    tic_tick_data tickData = (tic_tick_data){
+        .error = onError,
+        .trace = onTrace,
+        .exit = onExit,
+        .data = tic,
+        .start = 0,
+        .counter = counter,
+        .freq = freq};
+
+    tic_core_tick_start(mem);
+    tic_core_tick(mem, &tickData);
+    tic_core_tick_end(mem);
+}

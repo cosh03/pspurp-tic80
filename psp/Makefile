@@ -1,0 +1,63 @@
+# TIC-80 player for the PSP (TUPRP). Build: ./build.sh (on moonfall, see sync.sh). Lua carts only.
+TARGET = tic80
+GIT_VERSION ?= dev
+U = ../upstream
+
+CORE_SRC = $(U)/src/tic.c $(U)/src/cart.c $(U)/src/tools.c $(U)/src/fontmap.c $(U)/src/zip.c \
+           $(U)/src/tilesheet.c $(U)/src/script.c \
+           $(U)/src/core/core.c $(U)/src/core/draw.c $(U)/src/core/io.c $(U)/src/core/sound.c \
+           $(U)/src/api/lua.c $(U)/src/api/luaapi.c $(U)/src/api/parse_note.c $(U)/src/ext/png.c \
+           $(U)/src/fftdata.c $(U)/src/vqtdata.c $(U)/src/ext/fft.c $(U)/src/ext/vqt.c $(U)/src/ext/vqt_kernel.c \
+           $(U)/vendor/blip-buf/blip_buf.c
+LUA_SRC  = $(filter-out $(U)/vendor/lua/lua.c $(U)/vendor/lua/luac.c,$(wildcard $(U)/vendor/lua/*.c))
+PSP_SRC  = main.c lastrun.c psp_exec.c
+
+OBJS = $(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(PSP_SRC))
+
+INCDIR = $(U)/include $(U)/src $(U)/vendor/lua $(U)/vendor/blip-buf gen
+# LUA32=1: Lua numbers are 32-bit floats + 32-bit integers (as TIC-80's own 3DS build); the PSP FPU is single only
+LUA32 ?= 1
+OPT ?= -O2 -g
+DEFS = -D__PSP__ -DTIC_BUILD_WITH_LUA -DTIC_RUNTIME_STATIC -DLUA_COMPAT_5_2 -DBUILD_DEPRECATED -DTIC80_FFT_UNSUPPORTED \
+       -DPSP_GIT_VERSION=\"$(GIT_VERSION)\"
+ifeq ($(LUA32),1)
+DEFS += -DLUA_32BITS
+endif
+CFLAGS = $(OPT) -G0 -std=gnu11 -Wall -Wno-unused -Wno-sign-compare -Wno-missing-braces -fno-strict-aliasing \
+         $(DEFS) -MMD -MP $(EXTRA_CFLAGS)
+ASFLAGS = $(CFLAGS)
+
+LIBDIR =
+# Import-table fix (see fake08-psp PSP_PORT.md): pull these ThreadMan/Utils stubs in the FIRST link pass so each
+# library's stubs stay contiguous for psp-fixup-imports. check-imports.py verifies the result.
+LDFLAGS = -Wl,-u,sceKernelCreateLwMutex,-u,sceKernelDeleteLwMutex,-u,sceKernelLockLwMutex,-u,sceKernelUnlockLwMutex \
+          -Wl,-u,sceKernelTryLockLwMutex,-u,sceKernelReferLwMutexStatusByID \
+          -Wl,-u,sceKernelReferSemaStatus,-u,sceKernelReferThreadStatus,-u,sceKernelDeleteThread,-u,sceKernelExitThread \
+          -Wl,-u,sceKernelDeleteMsgPipe,-u,sceKernelSendMsgPipe,-u,sceKernelTrySendMsgPipe \
+          -Wl,-u,sceKernelReceiveMsgPipe,-u,sceKernelTryReceiveMsgPipe,-u,sceKernelReferMsgPipeStatus \
+          -Wl,-u,sceKernelUtilsMt19937Init,-u,sceKernelUtilsMt19937UInt,-u,sceKernelLibcGettimeofday \
+          -Wl,--wrap=exit,--wrap=abort
+LIBS = -lpng -lz -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm
+
+EXTRA_TARGETS = EBOOT.PBP
+PSP_EBOOT_TITLE = TUPRP TIC-80
+PSP_EBOOT_ICON ?= ICON0.PNG
+PSP_FW_VERSION = 500
+BUILD_PRX = 0
+
+PSPSDK = $(shell psp-config --pspsdk-path)
+include $(PSPSDK)/lib/build.mak
+
+# generated stand-ins for TIC-80's CMake outputs (demo carts only the studio uses, runtime versions)
+ASSETS = luademo luamark fire p3d sfx palette pattern font music quest tetris benchmark bpp car
+$(U)/src/api/lua.o: $(ASSETS:%=$(U)/src/build/assets/%.tic.dat)
+$(U)/src/build/assets/%.tic.dat:
+	mkdir -p $(dir $@) && echo 0 > $@
+$(U)/src/script.o: gen/runtime_versions.h
+gen/runtime_versions.h:
+	mkdir -p gen && echo '#pragma once' > $@ && echo '#define TIC_RUNTIME_VERSION_LUA "5.3"' >> $@
+
+-include $(OBJS:.o=.d)
+
+# the interpreter and the drawing code are the hot paths
+$(patsubst %.c,%.o,$(LUA_SRC)) $(U)/src/api/luaapi.o $(U)/src/core/draw.o $(U)/src/core/core.o: CFLAGS += -O3

@@ -1,0 +1,37 @@
+#!/bin/bash
+# Runs ON MOONFALL. play.sh <outdir> <cart id> "<steps>"   (own Xvfb :94, PSPModel 1, silent)
+# Cart = rig games/<id>/<id>.tic, started through rpgp-launch.txt (CHAIN=1: through the chaintest launcher
+# stand-in with argv cart + return). Steps: wait:S kd:KEY ku:KEY tap:KEY shot:NAME
+# PPSSPP keys: z=Cross x=Circle a=Square s=Triangle space=Start Return=Select q/w=L/R arrows.
+OUT=$1; ID=$2; STEPS=$3; mkdir -p $OUT
+R=/home/moonfall/psp-easyrpg; B=$R/tic80-emu; export SDL_AUDIODRIVER=dummy
+M=$B/home/.config/ppsspp; G=$M/PSP/GAME/TUPRP
+bash $R/tuprp-launcher/tools/repack.sh ${EBOOT:-$R/tic80-psp/psp/EBOOT.PBP} "TUPRP TIC-80" $G/players/tic80/EBOOT.PBP >/dev/null
+CART=ms0:/PSP/GAME/TUPRP/games/$ID/$ID.tic
+rm -f $G/games/$ID/lastrun.log $M/PSP/AUDIO/*.wav $G/chaintest.log
+if [ "$CHAIN" = 1 ]; then
+  mkdir -p $G/chain && cp $G/chaintest.EBOOT.PBP $G/chain/EBOOT.PBP
+  printf 'eboot=ms0:/PSP/GAME/TUPRP/players/tic80/EBOOT.PBP\narg=%s\nauto=1\n' $CART > $G/chain/chain.txt
+  rm -f $G/players/tic80/rpgp-launch.txt; START=$G/chain/EBOOT.PBP
+else
+  printf 'rom=%s\nreturn=none\n' $CART > $G/players/tic80/rpgp-launch.txt; START=$G/players/tic80/EBOOT.PBP
+fi
+export HOME=$B/home
+Xvfb :94 -screen 0 1024x768x24 >/dev/null 2>&1 & XP=$!; sleep 1
+DISPLAY=:94 PPSSPPSDL --windowed --log=$OUT/ppsspp.log $START >/dev/null 2>&1 & PP=$!
+sleep 3; WID=$(DISPLAY=:94 xdotool search --pid $PP 2>/dev/null | tail -1)
+for s in $STEPS; do
+  IFS=: read -r cmd a b <<<"$s"
+  case $cmd in
+    wait) sleep $a;;
+    kd) DISPLAY=:94 xdotool keydown --window $WID $a;;
+    ku) DISPLAY=:94 xdotool keyup --window $WID $a;;
+    tap) DISPLAY=:94 xdotool keydown --window $WID $a; sleep 0.15; DISPLAY=:94 xdotool keyup --window $WID $a;;
+    prof) /home/moonfall/.local/share/node22/bin/node $R/tools/prof.mjs 45094 $a $OUT/pcs.txt > $OUT/prof.log 2>&1 & ;;
+    shot) DISPLAY=:94 import -window root -crop 1024x768+0+0 $OUT/$a.png 2>/dev/null;;
+  esac
+  kill -0 $PP 2>/dev/null || { echo "EMULATOR EXITED at $s"; break; }
+done
+kill $PP 2>/dev/null; sleep 1; kill -9 $PP 2>/dev/null; kill $XP 2>/dev/null
+cp $G/games/$ID/lastrun.log $OUT/ 2>/dev/null; cp $G/chain/chaintest.log $OUT/ 2>/dev/null
+cp $M/PSP/AUDIO/*.wav $OUT/ 2>/dev/null; ls $G/games/$ID/ > $OUT/gamedir.txt; true

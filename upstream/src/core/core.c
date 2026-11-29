@@ -1138,3 +1138,16 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
 
     return &core->memory;
 }
+
+#if defined(__PSP__)
+// PSP: the two screen layers for a GE blit (4-bit textures + palettes, no CPU colour conversion).
+// Returns false when the frame needs the CPU blit: SCN()/BDR() callbacks or a screen offset.
+bool tic_core_psp_layers(tic_mem* tic, const tic_vram** v0, const tic_vram** v1)
+{
+    tic_core* core = (tic_core*)tic;
+    if(core->state.initialized && (core->state.has_scn || core->state.has_bdr)) return false;
+    *v0 = vbank0(core);
+    *v1 = vbank1(core);
+    return !((*v0)->vars.offset.x || (*v0)->vars.offset.y || (*v1)->vars.offset.x || (*v1)->vars.offset.y);
+}
+#endif
