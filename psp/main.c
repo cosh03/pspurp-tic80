@@ -662,7 +662,14 @@ int main(int argc, char* argv[]) {
 			}
 		}
 	}
-	if (!tic_get_script((tic_mem*)tic)) psp_fatal("This cart is not a Lua cart (only Lua carts are supported).", "error");
+	{	// newer carts name their language in a LANG chunk instead of the tag
+		const tic_script* sc = tic_get_script((tic_mem*)tic);
+		u8 lang = ((tic_mem*)tic)->cart.lang;
+		if (!sc || !sc->name || (lang && sc->id != lang)) {
+			lr_printf("script", "lang id %u", (unsigned)lang);
+			psp_fatal("This cart is not written in Lua.\nThis TIC-80 player runs Lua carts only.", "error");
+		}
+	}
 	pmem_load();
 	lr_milestone("game_loaded");
 	lr_printf("mem", "after_load free_kb=%u max_kb=%u", (unsigned)sceKernelTotalFreeMemSize() / 1024,
