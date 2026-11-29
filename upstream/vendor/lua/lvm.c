@@ -117,6 +117,23 @@ int luaV_tointeger (const TValue *obj, lua_Integer *p, int mode) {
 }
 
 
+#if defined(LUA_32BITS)
+int luaV_tointegerbits (const TValue *obj, lua_Integer *p) {
+  TValue v;
+  if (luaV_tointeger(obj, p, LUA_FLOORN2I)) return 1;
+  if (cvt2num(obj) && luaO_str2num(svalue(obj), &v) == vslen(obj) + 1) obj = &v;
+  if (ttisfloat(obj)) {
+    lua_Number n = fltvalue(obj);
+    if (n == l_floor(n) && n >= (lua_Number)-4294967296.0f && n < (lua_Number)4294967296.0f) {
+      *p = (lua_Integer)(unsigned int)(long long)n;
+      return 1;
+    }
+  }
+  return 0;
+}
+#endif
+
+
 /*
 ** Try to convert a 'for' limit to an integer, preserving the
 ** semantics of the loop.
@@ -942,7 +959,7 @@ void luaV_execute (lua_State *L) {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
         lua_Integer ib; lua_Integer ic;
-        if (tointeger(rb, &ib) && tointeger(rc, &ic)) {
+        if (tointegerbits(rb, &ib) && tointegerbits(rc, &ic)) {
           setivalue(ra, intop(&, ib, ic));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_BAND)); }
@@ -952,7 +969,7 @@ void luaV_execute (lua_State *L) {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
         lua_Integer ib; lua_Integer ic;
-        if (tointeger(rb, &ib) && tointeger(rc, &ic)) {
+        if (tointegerbits(rb, &ib) && tointegerbits(rc, &ic)) {
           setivalue(ra, intop(|, ib, ic));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_BOR)); }
@@ -962,7 +979,7 @@ void luaV_execute (lua_State *L) {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
         lua_Integer ib; lua_Integer ic;
-        if (tointeger(rb, &ib) && tointeger(rc, &ic)) {
+        if (tointegerbits(rb, &ib) && tointegerbits(rc, &ic)) {
           setivalue(ra, intop(^, ib, ic));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_BXOR)); }
@@ -972,7 +989,7 @@ void luaV_execute (lua_State *L) {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
         lua_Integer ib; lua_Integer ic;
-        if (tointeger(rb, &ib) && tointeger(rc, &ic)) {
+        if (tointegerbits(rb, &ib) && tointegerbits(rc, &ic)) {
           setivalue(ra, luaV_shiftl(ib, ic));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_SHL)); }
@@ -982,7 +999,7 @@ void luaV_execute (lua_State *L) {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
         lua_Integer ib; lua_Integer ic;
-        if (tointeger(rb, &ib) && tointeger(rc, &ic)) {
+        if (tointegerbits(rb, &ib) && tointegerbits(rc, &ic)) {
           setivalue(ra, luaV_shiftl(ib, -ic));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_SHR)); }
@@ -1046,7 +1063,7 @@ void luaV_execute (lua_State *L) {
       vmcase(OP_BNOT) {
         TValue *rb = RB(i);
         lua_Integer ib;
-        if (tointeger(rb, &ib)) {
+        if (tointegerbits(rb, &ib)) {
           setivalue(ra, intop(^, ~l_castS2U(0), ib));
         }
         else {

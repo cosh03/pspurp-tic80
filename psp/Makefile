@@ -15,13 +15,19 @@ PSP_SRC  = main.c lastrun.c psp_exec.c
 OBJS = $(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(PSP_SRC))
 
 INCDIR = $(U)/include $(U)/src $(U)/vendor/lua $(U)/vendor/blip-buf gen
-# LUA32=1: Lua numbers are 32-bit floats + 32-bit integers (as TIC-80's own 3DS build); the PSP FPU is single only
+# LUA32=1: Lua numbers are 32-bit floats + 32-bit integers (as TIC-80's own 3DS build; the PSP FPU is single
+# only). Bitwise ops wrap integral floats up to 2^32 (2^31 masks work). LUA32=2: 32-bit floats + 64-bit integers
+# (exact 32-bit pmem values / 10-digit numbers, but int64<->float library calls made the bench carts ~2x slower and
+# the bigger values ran a cart out of memory). LUA32=0: desktop doubles (soft-float, slow).
 LUA32 ?= 1
 OPT ?= -O2 -g
 DEFS = -D__PSP__ -DTIC_BUILD_WITH_LUA -DTIC_RUNTIME_STATIC -DLUA_COMPAT_5_2 -DBUILD_DEPRECATED -DTIC80_FFT_UNSUPPORTED \
        -DPSP_GIT_VERSION=\"$(GIT_VERSION)\"
 ifeq ($(LUA32),1)
 DEFS += -DLUA_32BITS
+endif
+ifeq ($(LUA32),2)
+DEFS += -DLUA_FLOAT32_INT64
 endif
 CFLAGS = $(OPT) -G0 -std=gnu11 -Wall -Wno-unused -Wno-sign-compare -Wno-missing-braces -fno-strict-aliasing \
          $(DEFS) -MMD -MP $(EXTRA_CFLAGS)
@@ -56,6 +62,9 @@ $(U)/src/build/assets/%.tic.dat:
 $(U)/src/script.o: gen/runtime_versions.h
 gen/runtime_versions.h:
 	mkdir -p gen && echo '#pragma once' > $@ && echo '#define TIC_RUNTIME_VERSION_LUA "5.3"' >> $@
+
+# float literals in the rasterisers stay single precision (no soft-float double maths on the PSP)
+$(U)/src/core/draw.o: CFLAGS += -fsingle-precision-constant
 
 -include $(OBJS:.o=.d)
 

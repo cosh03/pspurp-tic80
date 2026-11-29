@@ -115,7 +115,15 @@
 #define LUA_FLOAT_DOUBLE	2
 #define LUA_FLOAT_LONGDOUBLE	3
 
-#if defined(LUA_32BITS)		/* { */
+#if defined(LUA_FLOAT32_INT64)		/* { */
+/*
+** TIC-80 PSP: 32-bit floats (the PSP FPU is single precision only; doubles are soft-float) but 64-bit
+** integers, as on desktop TIC-80: 32-bit pmem values, 2^31 bit masks, 10-digit numbers stay exact.
+*/
+#define LUA_INT_TYPE	LUA_INT_LONGLONG
+#define LUA_FLOAT_TYPE	LUA_FLOAT_FLOAT
+
+#elif defined(LUA_32BITS)		/* }{ */
 /*
 ** 32-bit integers and 'float'
 */

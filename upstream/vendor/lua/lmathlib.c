@@ -244,6 +244,36 @@ static int math_max (lua_State *L) {
 ** all bits from 'l_rand' can be represented, and that 'RANDMAX + 1.0'
 ** will keep full precision (ensuring that 'r' is always less than 1.0.)
 */
+#if defined(__PSP__)
+/* PSP: no doubles (soft-float there). A float in [0,1) from 24 random bits; integer ranges from 31 random bits
+** scaled with a 64-bit multiply (the same mapping as r * (up - low + 1)). */
+static int math_random (lua_State *L) {
+  lua_Integer low, up;
+  unsigned long long rv = (unsigned long long)((unsigned)l_rand() & 0x7fffffffu);
+  switch (lua_gettop(L)) {
+    case 0: {
+      lua_pushnumber(L, (lua_Number)(float)(rv >> 7) * (lua_Number)(1.0f / 16777216.0f));
+      return 1;
+    }
+    case 1: low = 1; up = luaL_checkinteger(L, 1); break;
+    case 2: low = luaL_checkinteger(L, 1); up = luaL_checkinteger(L, 2); break;
+    default: return luaL_error(L, "wrong number of arguments");
+  }
+  luaL_argcheck(L, low <= up, 1, "interval is empty");
+  /* 32-bit integers: the size is computed in 64 bits, so random(-2^31, 2^31-1) works as on desktop */
+  luaL_argcheck(L, sizeof(lua_Integer) == 4 || low >= 0 || up <= LUA_MAXINTEGER + low, 1, "interval too large");
+  {
+    long long lo = (long long)low, size = (long long)up - lo + 1;
+    unsigned long long off;
+    if ((unsigned long long)(size - 1) <= 0xffffffffull)
+      off = (rv * (unsigned long long)size) >> 31;
+    else
+      off = (unsigned long long)((float)rv * (1.0f / 2147483648.0f) * (float)size);
+    lua_pushinteger(L, (lua_Integer)(lo + (long long)off));
+  }
+  return 1;
+}
+#else
 static int math_random (lua_State *L) {
   lua_Integer low, up;
   double r = (double)l_rand() * (1.0 / ((double)L_RANDMAX + 1.0));
@@ -272,6 +302,7 @@ static int math_random (lua_State *L) {
   lua_pushinteger(L, (lua_Integer)r + low);
   return 1;
 }
+#endif
 
 
 static int math_randomseed (lua_State *L) {

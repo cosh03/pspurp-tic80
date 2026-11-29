@@ -127,7 +127,7 @@ void luaO_arith (lua_State *L, int op, const TValue *p1, const TValue *p2,
     case LUA_OPSHL: case LUA_OPSHR:
     case LUA_OPBNOT: {  /* operate only on integers */
       lua_Integer i1; lua_Integer i2;
-      if (tointeger(p1, &i1) && tointeger(p2, &i2)) {
+      if (tointegerbits(p1, &i1) && tointegerbits(p2, &i2)) {
         setivalue(res, intarith(L, op, i1, i2));
         return;
       }

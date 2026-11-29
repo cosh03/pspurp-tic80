@@ -98,6 +98,16 @@ LUAI_FUNC int luaV_lessthan (lua_State *L, const TValue *l, const TValue *r);
 LUAI_FUNC int luaV_lessequal (lua_State *L, const TValue *l, const TValue *r);
 LUAI_FUNC int luaV_tonumber_ (const TValue *obj, lua_Number *n);
 LUAI_FUNC int luaV_tointeger (const TValue *obj, lua_Integer *p, int mode);
+#if defined(LUA_32BITS)
+/* 32-bit integers: an integral float operand of a bitwise op that is out of the int range but within
+** +-2^32 (2^31, 0xFFFFFFFF written in decimal, pmem values) wraps to 32 bits, as the low 32 bits of
+** desktop Lua's 64-bit result, instead of "number has no integer representation" */
+LUAI_FUNC int luaV_tointegerbits (const TValue *obj, lua_Integer *p);
+#define tointegerbits(o,i) \
+    (ttisinteger(o) ? (*(i) = ivalue(o), 1) : luaV_tointegerbits(o,i))
+#else
+#define tointegerbits(o,i)	tointeger(o,i)
+#endif
 LUAI_FUNC void luaV_finishget (lua_State *L, const TValue *t, TValue *key,
                                StkId val, const TValue *slot);
 LUAI_FUNC void luaV_finishset (lua_State *L, const TValue *t, TValue *key,

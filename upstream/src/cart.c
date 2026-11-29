@@ -235,7 +235,12 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                     break;
 #if defined(BUILD_DEPRECATED)
                 case CHUNK_CODE_ZIP:
-                    tic_tool_unzip(cart->code.data, TIC_CODE_SIZE, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
+                {
+                    // the code is not NUL-terminated in the chunk; inflate may scribble past the end of its output
+                    // (zlib-ng writes in wide chunks), so terminate it at the real length
+                    u32 n = tic_tool_unzip(cart->code.data, TIC_CODE_SIZE - 1, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
+                    cart->code.data[n] = '\0';
+                }
                     break;
                 case CHUNK_COVER_DEP:
                 {

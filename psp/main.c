@@ -33,6 +33,9 @@
 #include "tools.h"
 #include "psp_exec.h"
 #include "lastrun.h"
+#ifdef BENCH
+#include "../tools/bench/bench_input.h"
+#endif
 
 PSP_MODULE_INFO("TIC80", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -448,6 +451,19 @@ static tic80_input read_input(void) {
 	SceCtrlData pad;
 	sceCtrlPeekBufferPositive(&pad, 1);
 	unsigned int b = pad.Buttons;
+#ifdef BENCH   // compatibility bench build: scripted input (tools/bench/bench_input.h)
+	{
+		static unsigned bt;
+		unsigned s = bench_buttons(bt++);
+		if (s & BB_UP) b |= PSP_CTRL_UP;
+		if (s & BB_DOWN) b |= PSP_CTRL_DOWN;
+		if (s & BB_LEFT) b |= PSP_CTRL_LEFT;
+		if (s & BB_RIGHT) b |= PSP_CTRL_RIGHT;
+		if (s & BB_A) b |= PSP_CTRL_CROSS;
+		if (s & BB_B) b |= PSP_CTRL_CIRCLE;
+		if (s & BB_START) b |= PSP_CTRL_START;
+	}
+#endif
 	int ax = (int)pad.Lx - 128, ay = (int)pad.Ly - 128;
 	if (ax < -STICK_DEAD) b |= PSP_CTRL_LEFT;
 	if (ax > STICK_DEAD) b |= PSP_CTRL_RIGHT;
@@ -689,9 +705,12 @@ int main(int argc, char* argv[]) {
 
 	unsigned int next_vcount = sceDisplayGetVcount();
 	uint64_t lr_t0 = sceKernelGetSystemTimeWide(), busy = 0;
+#ifdef BENCH
+	uint64_t bench_t0 = lr_t0;
+#endif
 	uint32_t ticks = 0, ticks0 = 0, draws0 = 0, worst = 0, resyncs = 0;
 	uint64_t present_us = 0, sound_us = 0;
-	int first = 1;
+	int first = 1, skipped_last = 0;
 	int frames = RATE / TIC80_FRAMERATE;
 
 	while (!exit_requested) {
@@ -720,13 +739,18 @@ int main(int argc, char* argv[]) {
 		if (first) lr_milestone(cart_error ? "first_tick_error" : "first_tick_done");
 		if (cart_error == 2) { lr_line("oom", "Lua: not enough memory"); psp_fatal(error_text, "oom"); }
 		if (cart_error) psp_fatal(error_text, "error");
-		if (first || !late) {
+		// a late tick skips its draw, but at most 2 in a row: a cart slower than 60 ticks/s still shows every
+		// 3rd tick (skipping every late tick showed ~4 fps while the cart ran at 40 ticks/s; the draw of a
+		// SCN/BDR cart runs its Lua callbacks, so drawing every tick would slow the game itself down)
+		if (first || !late || skipped_last >= 2) {
+			skipped_last = 0;
 			uint32_t p0 = sceKernelGetSystemTimeLow();
 			video_present();
 			if (first) lr_milestone("first_present");
 			present_us += sceKernelGetSystemTimeLow() - p0;
 		} else {
 			draw_skips++;
+			skipped_last++;
 		}
 		uint32_t s0 = sceKernelGetSystemTimeLow();
 		tic80_sound(tic);
@@ -754,6 +778,13 @@ int main(int argc, char* argv[]) {
 			lr_t0 = now; ticks0 = ticks; draws0 = draws; worst = 0; busy = 0; present_us = sound_us = 0; fast_frames = cpu_frames = 0;
 		}
 		if (suspended) pmem_save(1);
+#ifdef BENCH   // the end of the scripted run: a line for the bench, 2 s for its screenshot, then leave
+		if (ticks >= BENCH_TICKS || now - bench_t0 >= 40000000ull) {
+			lr_printf("bench_done", "ticks=%u secs=%u", (unsigned)ticks, (unsigned)((now - bench_t0) / 1000000));
+			sceKernelDelayThread(2000000);
+			exit_requested = 1;
+		}
+#endif
 	}
 
 	pmem_save(1);

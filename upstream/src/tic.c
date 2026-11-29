@@ -149,7 +149,10 @@ TIC80_API void tic80_tick_noblit(tic80* tic, tic80_input input, CounterCallback 
 
     mem->ram->input = input;
 
-    tic_tick_data tickData = (tic_tick_data){
+    // static: the core keeps a pointer to it, and the player's blit after this tick runs SCN/BDR/OVR, whose
+    // time()/trace()/exit() calls read it (a stack copy was gone by then: a jump to a garbage counter)
+    static tic_tick_data tickData;
+    tickData = (tic_tick_data){
         .error = onError,
         .trace = onTrace,
         .exit = onExit,

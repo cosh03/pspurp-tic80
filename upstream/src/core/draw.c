@@ -30,6 +30,18 @@
 #include <math.h>
 #include <float.h>
 
+#if defined(__PSP__)
+// PSP: the FPU is single precision only, doubles are soft-float library calls (tri/ttri ran ~20x slower).
+// The triangle rasterisers work in float there (draw.c is also built with -fsingle-precision-constant).
+typedef float tic_real;
+#define ceil ceilf
+#define floor floorf
+#define fabs fabsf
+#define pow powf
+#else
+typedef double tic_real;
+#endif
+
 #define TRANSPARENT_COLOR            255
 #define SUPERELLIPSE_MIN_EXPONENT    0.3
 #define SUPERELLIPSE_MAX_EXPONENT    8
@@ -934,7 +946,7 @@ void tic_api_rect(tic_mem* memory, s32 x, s32 y, s32 width, s32 height, u32 colo
         drawRect(core, x, y, width, height, c1);
 }
 
-static double ZBuffer[TIC80_WIDTH * TIC80_HEIGHT];
+static tic_real ZBuffer[TIC80_WIDTH * TIC80_HEIGHT];
 // Set once ttri() with depth may have written to ZBuffer. While it is false, ZBuffer is all
 // zeros and cls() does not need to clear its 261 KB again.
 static bool ZBufferDirty = false;
@@ -969,7 +981,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
                 drawHLine(core, x, y, width, color);
 
                 if(ZBufferDirty)
-                    memset(&ZBuffer[y * TIC80_WIDTH + x], 0, sizeof(double) * (size_t)width);
+                    memset(&ZBuffer[y * TIC80_WIDTH + x], 0, sizeof(tic_real) * (size_t)width);
             }
     }
 }
@@ -1645,20 +1657,20 @@ typedef union
 {
     struct
     {
-        double x, y;
+        tic_real x, y;
     };
 
-    double d[2];
+    tic_real d[2];
 } Vec2;
 
 typedef union
 {
     struct
     {
-        double x, y, z;
+        tic_real x, y, z;
     };
 
-    double d[3];
+    tic_real d[3];
 } Vec3;
 
 typedef struct
@@ -1670,7 +1682,7 @@ typedef struct
 
 typedef tic_color (*PixelShader)(const ShaderAttr* a, s32 pixel);
 
-static inline double edgeFn(const Vec2* a, const Vec2* b, const Vec2* c)
+static inline tic_real edgeFn(const Vec2* a, const Vec2* b, const Vec2* c)
 {
     return (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
 }
@@ -1678,22 +1690,22 @@ static inline double edgeFn(const Vec2* a, const Vec2* b, const Vec2* c)
 // Exactly (s32)floor(v), including values outside the s32 range. ARMv7 has no
 // rounding instruction, so floor() is a libm call there, and the texture
 // loops below make two of them per pixel.
-static inline s32 floorToInt(double v)
+static inline s32 floorToInt(tic_real v)
 {
     s32 i = (s32)v;
-    if(v < (double)i && i != INT32_MIN) --i;
+    if(v < (tic_real)i && i != INT32_MIN) --i;
     return i;
 }
 
 // Exactly (s32)ceil(v). Inside the s32 range ceil() is the truncation, or the truncation + 1 when
 // v is above it; outside it (and for NaN) the conversion differs between CPUs, so ceil() decides.
-static inline s32 ceilToInt(double v)
+static inline s32 ceilToInt(tic_real v)
 {
     if(!(v > -2147483648.0 && v < 2147483647.0))
         return (s32)ceil(v);
 
     s32 i = (s32)v;
-    return v > (double)i ? i + 1 : i;
+    return v > (tic_real)i ? i + 1 : i;
 }
 
 // Forced into the per-texture wrappers so their literal shaders inline.
@@ -1714,7 +1726,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
 
     if(min.x >= max.x || min.y >= max.y) return;
 
-    double area = edgeFn(a.v[0], a.v[1], a.v[2]);
+    tic_real area = edgeFn(a.v[0], a.v[1], a.v[2]);
     if(floorToInt(area) == 0) return;
     if(area < 0.0)
     {
@@ -1728,7 +1740,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
     for(s32 i = 0; i != COUNT_OF(s.d); ++i)
     {
         // pixel center
-        const double Center = 0.5 - FLT_EPSILON;
+        const tic_real Center = 0.5 - FLT_EPSILON;
         Vec2 p = {{min.x + Center, min.y + Center}};
 
         s32 c = (i + 1) % 3, n = (i + 2) % 3;
@@ -1790,12 +1802,12 @@ static void drawTriSpans(tic_mem* tic, const Vec2* v[3], u8 c1, u8 c2, u16 patte
     tic_core* core = (tic_core*)tic;
     const struct ClipRect* clip = &core->state.clip;
 
-    double area = (v[1]->x - v[0]->x) * (v[2]->y - v[0]->y) - (v[1]->y - v[0]->y) * (v[2]->x - v[0]->x);
+    tic_real area = (v[1]->x - v[0]->x) * (v[2]->y - v[0]->y) - (v[1]->y - v[0]->y) * (v[2]->x - v[0]->x);
 
     if(floorToInt(area) == 0)
         return;
 
-    double miny = v[0]->y, maxy = v[0]->y;
+    tic_real miny = v[0]->y, maxy = v[0]->y;
 
     for(s32 i = 1; i < 3; i++)
     {
@@ -1812,12 +1824,12 @@ static void drawTriSpans(tic_mem* tic, const Vec2* v[3], u8 c1, u8 c2, u16 patte
     if(top >= bottom)
         return;
 
-    const double center = 0.5 - FLT_EPSILON;
+    const tic_real center = 0.5 - FLT_EPSILON;
 
     for(s32 y = top; y < bottom; y++)
     {
-        double yc = y + center;
-        double lo = 0.0, hi = 0.0;
+        tic_real yc = y + center;
+        tic_real lo = 0.0, hi = 0.0;
         bool hit = false;
 
         for(s32 i = 0; i < 3; i++)
@@ -1828,12 +1840,12 @@ static void drawTriSpans(tic_mem* tic, const Vec2* v[3], u8 c1, u8 c2, u16 patte
             if(a->y == b->y)
                 continue;
 
-            double t = (yc - a->y) / (b->y - a->y);
+            tic_real t = (yc - a->y) / (b->y - a->y);
 
             if(t < 0.0 || t > 1.0)
                 continue;
 
-            double x = a->x + t * (b->x - a->x);
+            tic_real x = a->x + t * (b->x - a->x);
 
             if(!hit)
             {
@@ -2294,9 +2306,9 @@ static DRAW_ALWAYS_INLINE u8 spanTexel(const SpanTexture* tex, const SpanKind ki
 // True when u + k * du, stepped as the span steps it, stays >= 0 for all k < count, so
 // floor() is the truncation. The values are monotonic along the span, so the ends decide;
 // the margin covers the rounding of the stepping and of this estimate.
-static inline bool spanNonNegative(double u, double du, s32 count)
+static inline bool spanNonNegative(tic_real u, tic_real du, s32 count)
 {
-    double end = u + du * (double)(count - 1);
+    tic_real end = u + du * (tic_real)(count - 1);
 
     return (du >= 0.0 ? u >= 0.0 : end >= 1e-4) && u < 1e9 && end < 1e9;
 }
@@ -2304,7 +2316,7 @@ static inline bool spanNonNegative(double u, double du, s32 count)
 // One row of the flat textured triangle. u and v step exactly as before, so every texel is
 // the same. trunc: floor() is the truncation (spanNonNegative). opaque: no palette entry is
 // transparent, so the pixels are written two to a byte.
-static DRAW_ALWAYS_INLINE void drawTtriSpan(u8* screen, s32 pixel, s32 count, double u, double v, double du, double dv,
+static DRAW_ALWAYS_INLINE void drawTtriSpan(u8* screen, s32 pixel, s32 count, tic_real u, tic_real v, tic_real du, tic_real dv,
                                             const SpanTexture* tex, const SpanKind kind, const bool trunc, const bool opaque)
 {
     // A local copy: its fields stay in registers. Read through tex, they would be reloaded for
@@ -2354,7 +2366,7 @@ static DRAW_ALWAYS_INLINE void drawTtriSpan(u8* screen, s32 pixel, s32 count, do
 #define SPAN_ROW(KIND, TRUNC) \
     (opaque ? drawTtriSpan(screen, pixel, count, u, v, du, dv, tex, KIND, TRUNC, true) : drawTtriSpan(screen, pixel, count, u, v, du, dv, tex, KIND, TRUNC, false))
 #define SPAN_KIND_TRUNC(NAME, KIND)                                                                                                                 \
-    static DRAW_NOINLINE void NAME(u8* screen, s32 pixel, s32 count, double u, double v, double du, double dv, const SpanTexture* tex, bool opaque) \
+    static DRAW_NOINLINE void NAME(u8* screen, s32 pixel, s32 count, tic_real u, tic_real v, tic_real du, tic_real dv, const SpanTexture* tex, bool opaque) \
     {                                                                                                                                               \
         if(spanNonNegative(u, du, count) && spanNonNegative(v, dv, count))                                                                          \
             SPAN_ROW(KIND, true);                                                                                                                   \
@@ -2362,7 +2374,7 @@ static DRAW_ALWAYS_INLINE void drawTtriSpan(u8* screen, s32 pixel, s32 count, do
             SPAN_ROW(KIND, false);                                                                                                                  \
     }
 #define SPAN_KIND(NAME, KIND)                                                                                                                       \
-    static DRAW_NOINLINE void NAME(u8* screen, s32 pixel, s32 count, double u, double v, double du, double dv, const SpanTexture* tex, bool opaque) \
+    static DRAW_NOINLINE void NAME(u8* screen, s32 pixel, s32 count, tic_real u, tic_real v, tic_real du, tic_real dv, const SpanTexture* tex, bool opaque) \
     {                                                                                                                                               \
         SPAN_ROW(KIND, false);                                                                                                                      \
     }
@@ -2378,7 +2390,7 @@ SPAN_KIND(drawTtriSpanSheet, SpanSheet)
 #undef SPAN_KIND_TRUNC
 #undef SPAN_ROW
 
-static void drawTtriSpanAny(u8* screen, s32 pixel, s32 count, double u, double v, double du, double dv, const SpanTexture* tex, bool opaque)
+static void drawTtriSpanAny(u8* screen, s32 pixel, s32 count, tic_real u, tic_real v, tic_real du, tic_real dv, const SpanTexture* tex, bool opaque)
 {
     switch(tex->kind)
     {
@@ -2404,7 +2416,7 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
         if(!isfinite(v[i]->_.x) || !isfinite(v[i]->_.y) || fabsf((float)v[i]->_.x) > 32768 || fabsf((float)v[i]->_.y) > 32768)
             return false;
 
-    double area = (v[1]->_.x - v[0]->_.x) * (v[2]->_.y - v[0]->_.y) - (v[1]->_.y - v[0]->_.y) * (v[2]->_.x - v[0]->_.x);
+    tic_real area = (v[1]->_.x - v[0]->_.x) * (v[2]->_.y - v[0]->_.y) - (v[1]->_.y - v[0]->_.y) * (v[2]->_.x - v[0]->_.x);
 
     if(floorToInt(area) == 0)
         return false;
@@ -2425,7 +2437,7 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
 
     const s32 maskU = (s32)(TIC_SPRITESHEET_SIZE * data->sheet.segment->nb_pages - 1);
 
-    double miny = v[0]->_.y, maxy = v[0]->_.y;
+    tic_real miny = v[0]->_.y, maxy = v[0]->_.y;
 
     for(s32 i = 1; i < 3; i++)
     {
@@ -2442,12 +2454,12 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
     if(top >= bottom)
         return true;
 
-    const double center = 0.5 - FLT_EPSILON;
+    const tic_real center = 0.5 - FLT_EPSILON;
     u8* screen = screenData(core);
 
     // The UV step along a row is the same for every row: computed once, with the same
     // expressions the rows used, so the values are identical.
-    double dw[3];
+    tic_real dw[3];
 
     for(s32 i = 0; i < 3; i++)
     {
@@ -2457,8 +2469,8 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
         dw[i] = (a->y - b->y) / area;
     }
 
-    const double du = dw[0] * v[0]->d.x + dw[1] * v[1]->d.x + dw[2] * v[2]->d.x;
-    const double dv = dw[0] * v[0]->d.y + dw[1] * v[1]->d.y + dw[2] * v[2]->d.y;
+    const tic_real du = dw[0] * v[0]->d.x + dw[1] * v[1]->d.x + dw[2] * v[2]->d.x;
+    const tic_real dv = dw[0] * v[0]->d.y + dw[1] * v[1]->d.y + dw[2] * v[2]->d.y;
 
     const tic_blit_segment* seg = data->sheet.segment;
     SpanTexture tex = {
@@ -2493,8 +2505,8 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
 
     for(s32 y = top; y < bottom; y++)
     {
-        double yc = y + center;
-        double lo = 0.0, hi = 0.0;
+        tic_real yc = y + center;
+        tic_real lo = 0.0, hi = 0.0;
         bool hit = false;
 
         for(s32 i = 0; i < 3; i++)
@@ -2505,12 +2517,12 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
             if(a->y == b->y)
                 continue;
 
-            double k = (yc - a->y) / (b->y - a->y);
+            tic_real k = (yc - a->y) / (b->y - a->y);
 
             if(k < 0.0 || k > 1.0)
                 continue;
 
-            double x = a->x + k * (b->x - a->x);
+            tic_real x = a->x + k * (b->x - a->x);
 
             if(!hit)
             {
@@ -2536,8 +2548,8 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
         if(left >= right)
             continue;
 
-        double px = left + center;
-        double w[3];
+        tic_real px = left + center;
+        tic_real w[3];
 
         for(s32 i = 0; i < 3; i++)
         {
@@ -2547,8 +2559,8 @@ static bool drawTtriSpans(tic_mem* tic, const TexVert t[3], TexData* data, u32 s
             w[i] = ((b->x - a->x) * (yc - a->y) - (b->y - a->y) * (px - a->x)) / area;
         }
 
-        double u = w[0] * v[0]->d.x + w[1] * v[1]->d.x + w[2] * v[2]->d.x;
-        double vv = w[0] * v[0]->d.y + w[1] * v[1]->d.y + w[2] * v[2]->d.y;
+        tic_real u = w[0] * v[0]->d.x + w[1] * v[1]->d.x + w[2] * v[2]->d.x;
+        tic_real vv = w[0] * v[0]->d.y + w[1] * v[1]->d.y + w[2] * v[2]->d.y;
 
         drawTtriSpanAny(screen, y * TIC80_WIDTH + left, right - left, u, vv, du, dv, &tex, opaque);
     }
