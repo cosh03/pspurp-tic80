@@ -1,7 +1,7 @@
-// TIC-80 player for the PSP (TUPRP). Lua carts only.
+// TIC-80 player for the PSP (PSPURP). Lua carts only.
 //
 //   argv[1] = cart (.tic or .png), argv[2] = EBOOT to start on exit ("none"/missing = XMB).
-//   No argv: rpgp-launch.txt next to the EBOOT (rom=..., return=...), else <EBOOT dir>/game.tic.
+//   No argv: pspurp-launch.txt (else the older rpgp-launch.txt) next to the EBOOT (rom=..., return=...), else <EBOOT dir>/game.tic.
 //
 // Screen: the 240x136 TIC-80 screen scaled exactly 2x to 480x272 by the GE (uncached display list,
 // vsync flip). Sound: the TIC-80 synth (4 channels mixed to stereo) at 22050 Hz, pushed into a ring
@@ -81,8 +81,8 @@ static void close_all_files(void) {
 	for (int i = 3; i < 1024; i++) if (__descriptormap[i]) close(i);
 }
 
-// The ONE exit path. Ends lastrun.log, stops audio, closes files, chain-loads the return EBOOT (the TUPRP
-// launcher gets argv[1] = "tuprp-return=<reason>") or goes back to the XMB. reason: quit | error | home | oom
+// The ONE exit path. Ends lastrun.log, stops audio, closes files, chain-loads the return EBOOT (the PSPURP
+// launcher gets argv[1] = "pspurp-return=<reason>") or goes back to the XMB. reason: quit | error | home | oom
 __attribute__((noreturn)) void psp_leave(const char* reason) {
 	int intr = sceKernelCpuSuspendIntr();
 	int already = leaving;
@@ -99,7 +99,7 @@ __attribute__((noreturn)) void psp_leave(const char* reason) {
 	close_all_files();
 	if (return_path[0]) {
 		static char tag[48], err[256];
-		snprintf(tag, sizeof tag, "tuprp-return=%s", reason);
+		snprintf(tag, sizeof tag, "pspurp-return=%s", reason);
 		lr_leave(return_path);
 		psp_exec_eboot2(return_path, tag, eboot_dir, err, sizeof err);
 		lr_printf("note", "chain-load failed: %s", err);
@@ -567,8 +567,12 @@ static void trim(char* s) {
 
 static void read_launch_file(void) {
 	char p[300];
-	snprintf(p, sizeof p, "%s/rpgp-launch.txt", eboot_dir);
+	snprintf(p, sizeof p, "%s/pspurp-launch.txt", eboot_dir);
 	FILE* f = fopen(p, "r");
+	if (!f) { /* pre-rename name */
+		snprintf(p, sizeof p, "%s/rpgp-launch.txt", eboot_dir);
+		f = fopen(p, "r");
+	}
 	if (!f) return;
 	char line[320];
 	while (fgets(line, sizeof line, f)) {

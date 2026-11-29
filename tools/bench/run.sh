@@ -9,7 +9,7 @@ set -e
 cd "$(dirname "$0")/../.."
 H=moonfall@10.77.0.2; B=/home/moonfall/psp-easyrpg/tic80-bench; T=/home/moonfall/psp-easyrpg/tic80-psp
 CLEAN=1 ./sync.sh 'EXTRA_CFLAGS="-DBENCH -DSTATS_US=10000000"' | tail -2
-ssh $H "bash -c 'set -e; bash ~/psp-easyrpg/tuprp-launcher/tools/repack.sh $T/psp/EBOOT.PBP \"TUPRP TIC-80\" $B/bin/EBOOT-bench.PBP | tail -1
+ssh $H "bash -c 'set -e; bash ~/psp-easyrpg/tuprp-launcher/tools/repack.sh $T/psp/EBOOT.PBP \"PSPURP TIC-80\" $B/bin/EBOOT-bench.PBP | tail -1
   $T/tools/bench/build-host.sh $B/pristine/upstream $B/bin/host-pristine 2>&1 | tail -1
   $T/tools/bench/build-host.sh $T/upstream $B/bin/host-ours "-D__PSP__ -DLUA_32BITS" 2>&1 | tail -1
   cd $B && python3 $T/tools/bench/bench.py run $* > results/$1.log 2>&1; tail -1 results/$1.log'"

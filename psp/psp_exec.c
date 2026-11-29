@@ -73,7 +73,7 @@ int psp_exec_eboot2(const char *eboot, const char *arg1, const char *own_dir, ch
 		snprintf(err, errlen, "missing %s", eboot);
 		return -1;
 	}
-	/* argp = NUL-separated argv: [0] the EBOOT itself, [1] optional (e.g. "tuprp-return=quit") */
+	/* argp = NUL-separated argv: [0] the EBOOT itself, [1] optional (e.g. "pspurp-return=quit") */
 	snprintf(arg, sizeof arg, "%s", eboot);
 	alen = (int)strlen(arg) + 1;
 	if (arg1 && alen + (int)strlen(arg1) + 1 <= (int)sizeof arg) {
@@ -81,7 +81,7 @@ int psp_exec_eboot2(const char *eboot, const char *arg1, const char *own_dir, ch
 		alen += (int)strlen(arg1) + 1;
 	}
 	/* kernel_functions.prx: next to this EBOOT, in the folder of the EBOOT being started (the
-	   TUPRP launcher: PSP/GAME/TUPRP/), then RetroArch's (TUPRP launch protocol) */
+	   PSPURP launcher: PSP/GAME/PSPURP/), then RetroArch's (PSPURP launch protocol) */
 	static char edir[256];
 	snprintf(edir, sizeof edir, "%s", eboot);
 	char *sl = strrchr(edir, '/');

@@ -1,7 +1,7 @@
 #!/bin/bash
-# lplay.sh <out> "<steps>": boot the TUPRP launcher on rig tic80-emu2 (:94)
+# lplay.sh <out> "<steps>": boot the PSPURP launcher on rig tic80-emu2 (:94)
 OUT=$1; STEPS=$2; mkdir -p $OUT; B=/home/moonfall/psp-easyrpg/tic80-emu2; export SDL_AUDIODRIVER=dummy HOME=$B/home
-G=$B/home/.config/ppsspp/PSP/GAME/TUPRP
+G=$B/home/.config/ppsspp/PSP/GAME/PSPURP
 Xvfb :94 -screen 0 1024x768x24 >/dev/null 2>&1 & XP=$!; sleep 1
 DISPLAY=:94 PPSSPPSDL --windowed --log=$OUT/ppsspp.log $G/EBOOT.PBP >/dev/null 2>&1 & PP=$!
 sleep 3; WID=$(DISPLAY=:94 xdotool search --pid $PP 2>/dev/null | tail -1)

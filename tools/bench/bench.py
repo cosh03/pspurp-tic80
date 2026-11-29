@@ -59,7 +59,7 @@ def psp_slot_setup(n):
         ini = f"{m}/PSP/SYSTEM/ppsspp.ini"
         s = open(ini).read().replace("DumpAudio = True", "DumpAudio = False")
         open(ini, "w").write(s)
-    g = f"{m}/PSP/GAME/TUPRP"
+    g = f"{m}/PSP/GAME/PSPURP"
     os.makedirs(f"{g}/players/tic80", exist_ok=True)
     shutil.copy(f"{BIN}/EBOOT-bench.PBP", f"{g}/players/tic80/EBOOT.PBP")
     return h, g
@@ -70,7 +70,7 @@ def psp(slot, cid, out):
     gd = f"{g}/games/{cid}"
     shutil.rmtree(gd, ignore_errors=True); os.makedirs(gd)
     shutil.copy(f"{CARTS}/{cid}.tic", f"{gd}/{cid}.tic")
-    open(f"{g}/players/tic80/rpgp-launch.txt", "w").write(f"rom=ms0:/PSP/GAME/TUPRP/games/{cid}/{cid}.tic\nreturn=none\n")
+    open(f"{g}/players/tic80/pspurp-launch.txt", "w").write(f"rom=ms0:/PSP/GAME/PSPURP/games/{cid}/{cid}.tic\nreturn=none\n")
     env = dict(os.environ, HOME=h, DISPLAY=slot["disp"], SDL_AUDIODRIVER="dummy")
     pp = subprocess.Popen(["PPSSPPSDL", "--windowed", f"--log={out}/ppsspp.log", f"{g}/players/tic80/EBOOT.PBP"],
                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 cosh (TUPRP TIC-80 PSP player: psp/, tools/, test/)
+Copyright (c) 2026 cosh (PSPURP TIC-80 PSP player: psp/, tools/, test/)
 TIC-80 (upstream/): Copyright (c) 2017 Vadim Grigoruk, MIT, see upstream/LICENSE.
 Lua 5.3: Copyright (c) 1994-2020 Lua.org, PUC-Rio, MIT. blip_buf: LGPL 2.1, see upstream/vendor/blip-buf/license.txt.
 

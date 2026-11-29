@@ -1,4 +1,4 @@
-# TIC-80 player for the PSP (TUPRP). Build: ./build.sh (on moonfall, see sync.sh). Lua carts only.
+# TIC-80 player for the PSP (PSPURP). Build: ./build.sh (on moonfall, see sync.sh). Lua carts only.
 TARGET = tic80
 GIT_VERSION ?= dev
 U = ../upstream
@@ -46,7 +46,7 @@ LDFLAGS = -Wl,-u,sceKernelCreateLwMutex,-u,sceKernelDeleteLwMutex,-u,sceKernelLo
 LIBS = -lpng -lz -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm
 
 EXTRA_TARGETS = EBOOT.PBP
-PSP_EBOOT_TITLE = TUPRP TIC-80
+PSP_EBOOT_TITLE = PSPURP TIC-80
 PSP_EBOOT_ICON ?= ICON0.PNG
 PSP_FW_VERSION = 500
 BUILD_PRX = 0

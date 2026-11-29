@@ -1,5 +1,5 @@
 -- title:  PSP check
--- author: TUPRP
+-- author: PSPURP
 -- script: lua
 -- Shows: runs (pmem), buttons held, time(), both screen layers (layer 1 box top right), a tone on A.
 local runs = pmem(0) + 1
