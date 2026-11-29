@@ -1,5 +1,9 @@
-/* lastrun.log writer, see lastrun.h. Same file in lovewrap-psp, fake08-psp and bitsy-psp. */
+/* lastrun.log writer, see lastrun.h. Same file in lovewrap-psp, fake08-psp, bitsy-psp, tic80-psp and EasyRPG Player
+ * (lastrun.cpp). Every line is appended with its own sceIoOpen/Write/Close: no FILE (no heap), no handle kept open.
+ * A handle held open across other handles' appends must never be closed: closing it wrote its stale size back
+ * to the directory entry on hardware and cut the file (Disposable's log kept only the last 2 lines). */
 #include <pspkernel.h>
+#include <pspiofilemgr.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -10,7 +14,6 @@
 #include "lastrun.h"
 
 static char lr_path[300];
-static FILE *lr_held;             /* fallback when fopen fails (heap exhausted) */
 static long lr_size;
 static int lr_on, lr_done, lr_err;
 static unsigned long long lr_t0;
@@ -23,13 +26,11 @@ unsigned lr_tenths(void) {
 
 static void lr_write(const char *s, int n) {
 	if (!lr_on || n <= 0) return;
-	FILE *f = fopen(lr_path, "a");
-	if (f) {
-		fwrite(s, 1, n, f);
-		fclose(f);
-	} else if (lr_held) {
-		fwrite(s, 1, n, lr_held);
-		fflush(lr_held);
+	SceUID fd = sceIoOpen(lr_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+	if (fd >= 0) {
+		sceIoLseek32(fd, 0, PSP_SEEK_END);
+		sceIoWrite(fd, s, n);
+		sceIoClose(fd);
 	}
 	lr_size += n;
 }
@@ -63,12 +64,17 @@ void lr_printf(const char *key, const char *fmt, ...) {
 
 void lr_start(const char *path, const char *player, const char *version, const char *game, const char *game_dir,
               const char *ret) {
-	snprintf(lr_path, sizeof lr_path, "%s", path);
+	/* sceIo needs a full path (libc keeps its own cwd): a relative path is made absolute here */
+	if (!strchr(path, ':')) {
+		char cwd[240];
+		if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0;
+		size_t c = strlen(cwd);
+		snprintf(lr_path, sizeof lr_path, "%s%s%s", cwd, c && cwd[c - 1] != '/' ? "/" : "", path);
+	} else snprintf(lr_path, sizeof lr_path, "%s", path);
 	lr_t0 = sceKernelGetSystemTimeWide();
-	FILE *f = fopen(lr_path, "w");
-	if (!f) return;
-	fclose(f);
-	lr_held = fopen(lr_path, "a");
+	SceUID fd = sceIoOpen(lr_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	if (fd < 0) return;
+	sceIoClose(fd);
 	lr_on = 1; lr_size = 0; lr_done = 0;
 	lr_line("lastrun", "1");
 	lr_line("player", player);
@@ -103,6 +109,21 @@ void lr_exit(const char *reason) {
 	lr_done = 1;
 	unsigned t = lr_tenths();
 	lr_printf("exit", "%s t=%u.%u", reason, t / 10, t % 10);
+}
+
+/* HOME -> "Quit game? Yes", from the exit callback (its own thread): exit=home + leave=xmb in one write from a
+ * stack buffer, then sceKernelExitGame like every PSP game. Never chain-loads the launcher (the system stays in
+ * its exiting state after a HOME quit; a chain-loaded launcher would hang on "Please wait" at the next HOME). */
+void lr_home_exit_game(void) {
+	if (lr_on && !lr_done) {
+		lr_done = 1;
+		char b[64];
+		unsigned t = lr_tenths();
+		int n = snprintf(b, sizeof b, "exit=home t=%u.%u\nleave=xmb\n", t / 10, t % 10);
+		lr_write(b, n);
+	}
+	sceKernelExitGame();
+	for (;;) sceKernelSleepThread();
 }
 
 void lr_leave(const char *target) {

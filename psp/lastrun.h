@@ -1,7 +1,8 @@
 /* lastrun.log: the standard per-run log of every TUPRP player (format v1, tuprp-launcher/docs/lastrun.md).
- * One small file in the game's own folder, truncated at start; every line is appended with open/write/close so
- * it survives a hard power-off (fallback when the heap is exhausted: a FILE held open since lr_start). No float
- * printf (newlib's dtoa allocates): pass tenths/ints. Same file in lovewrap-psp, fake08-psp and bitsy-psp. */
+ * One small file in the game's own folder, truncated at start; every line is appended with sceIoOpen/Write/Close
+ * (no heap, no handle kept open) so it survives a hard power-off and an out-of-memory heap. No float printf
+ * (newlib's dtoa allocates): pass tenths/ints. Same file in lovewrap-psp, fake08-psp, bitsy-psp, tic80-psp and
+ * EasyRPG Player. */
 #ifndef LASTRUN_H
 #define LASTRUN_H
 #ifdef __cplusplus
@@ -18,6 +19,8 @@ void lr_milestone(const char *name);                 /* milestone=<name> t=<s> *
 void lr_stats(const char *pairs);                    /* stats=t=<s> <pairs>; skipped once the file passes 6 KB */
 void lr_exit(const char *reason);                    /* exit=<reason> t=<s>; only the first call writes */
 void lr_leave(const char *target);                   /* leave=launcher <path> | leave=xmb (target NULL) */
+/* HOME exit callback: writes exit=home + leave=xmb, then sceKernelExitGame (to the XMB). Callable from any thread. */
+void lr_home_exit_game(void) __attribute__((noreturn));
 int lr_exited(void);                                 /* 1 once lr_exit was written */
 int lr_has_error(void);                              /* 1 once an error= record was written */
 /* libc heap size in KB (measured once, before other threads start), and the stored value */
