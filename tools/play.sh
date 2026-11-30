@@ -6,7 +6,7 @@
 OUT=$1; ID=$2; STEPS=$3; mkdir -p $OUT
 R=/home/moonfall/psp-easyrpg; B=$R/tic80-emu; export SDL_AUDIODRIVER=dummy
 M=$B/home/.config/ppsspp; G=$M/PSP/GAME/PSPURP
-bash $R/tuprp-launcher/tools/repack.sh ${EBOOT:-$R/tic80-psp/psp/EBOOT.PBP} "PSPURP TIC-80" $G/players/tic80/EBOOT.PBP >/dev/null
+bash $R/pspurp-launcher/tools/repack.sh ${EBOOT:-$R/tic80-psp/psp/EBOOT.PBP} "PSPURP TIC-80" $G/players/tic80/EBOOT.PBP >/dev/null
 CART=ms0:/PSP/GAME/PSPURP/games/$ID/$ID.tic
 rm -f $G/games/$ID/lastrun.log $M/PSP/AUDIO/*.wav $G/chaintest.log
 if [ "$CHAIN" = 1 ]; then
