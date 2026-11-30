@@ -1,7 +1,7 @@
 // TIC-80 player for the PSP (PSPURP). Lua carts only.
 //
 //   argv[1] = cart (.tic or .png), argv[2] = EBOOT to start on exit ("none"/missing = XMB).
-//   No argv: pspurp-launch.txt (else the older rpgp-launch.txt) next to the EBOOT (rom=..., return=...), else <EBOOT dir>/game.tic.
+//   No argv: pspurp-launch.txt next to the EBOOT (rom=..., return=...), else <EBOOT dir>/game.tic.
 //
 // Screen: the 240x136 TIC-80 screen scaled exactly 2x to 480x272 by the GE (uncached display list,
 // vsync flip). Sound: the TIC-80 synth (4 channels mixed to stereo) at 22050 Hz, pushed into a ring
@@ -569,10 +569,6 @@ static void read_launch_file(void) {
 	char p[300];
 	snprintf(p, sizeof p, "%s/pspurp-launch.txt", eboot_dir);
 	FILE* f = fopen(p, "r");
-	if (!f) { /* pre-rename name */
-		snprintf(p, sizeof p, "%s/rpgp-launch.txt", eboot_dir);
-		f = fopen(p, "r");
-	}
 	if (!f) return;
 	char line[320];
 	while (fgets(line, sizeof line, f)) {

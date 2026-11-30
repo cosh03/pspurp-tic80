@@ -1,5 +1,5 @@
 // Compiled as C++ (see Makefile). Stub for kernel_functions.prx copied from
-// retro-launcher/rpgp_launch.c (what psp-build-exports -s would generate).
+// retro-launcher/pspurp_launch.c (what psp-build-exports -s would generate).
 #include "psp_exec.h"
 #include <pspkernel.h>
 #include <pspmodulemgr.h>
