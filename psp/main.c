@@ -4,7 +4,7 @@
 //   No argv: pspurp-launch.txt next to the EBOOT (rom=..., return=...), else <EBOOT dir>/game.tic.
 //
 // Screen: the 240x136 TIC-80 screen scaled exactly 2x to 480x272 by the GE (uncached display list,
-// vsync flip). Sound: the TIC-80 synth (4 channels mixed to stereo) at 22050 Hz, pushed into a ring
+// triple-buffered flips latched at vblank, pspurp_flip.c). Sound: the TIC-80 synth (4 channels mixed to stereo) at 22050 Hz, pushed into a ring
 // that a sceAudio SRC thread plays with a small rate control (60 ticks/s vs the 59.94 Hz vblank).
 // pmem: <game folder>/<cart name>.pmem (1 KB), saved when it changes and on exit / sleep.
 // Quit: L+R+Start, HOME, exit() from the cart, error screen, out of memory -> psp_leave().
@@ -33,6 +33,7 @@
 #include "tools.h"
 #include "psp_exec.h"
 #include "lastrun.h"
+#include "pspurp_flip.h"
 #ifdef BENCH
 #include "../tools/bench/bench_input.h"
 #endif
@@ -293,12 +294,11 @@ static void audio_stop(void) {
 static unsigned int __attribute__((aligned(64))) gu_list_mem[8192];
 static unsigned int* gu_list;   // uncached alias of gu_list_mem
 static u32* tex = NULL;         // 256x144 ABGR (TIC-80's full screen with border), 16-byte aligned
-// two framebuffers in VRAM; we flip them ourselves right after the vblank wait (vsync flip)
+// three 512x272 RGBA8888 screen buffers in VRAM (0x000000-0x198000; textures live in RAM). Each frame is
+// drawn into one that is neither shown nor latched and latched for the next vblank (pspurp_flip.c): no
+// tearing, and a late frame never waits for the display.
 #define FB_BYTES (BUF_W * SCR_H * 4)
-static int fb_draw = 1;                       // buffer the GE draws into (0 or 1); the other one is shown
-static int frame_pending = 0;                 // a finished frame waits in fb_draw
-static int flip_late = 0;                     // last flip was latched for the next vblank (loop ran late)
-static unsigned int flip_vcount = 0xFFFFFFFF; // vcount at that flip
+static PspurpFlip flip;
 
 typedef struct { unsigned short u, v; short x, y, z; } SpriteVertex;
 
@@ -307,8 +307,8 @@ static void video_init(void) {
 	gu_list = (unsigned int*)((uintptr_t)gu_list_mem | 0x40000000);
 	sceGuInit();
 	sceGuStart(GU_DIRECT, gu_list);
-	sceGuDrawBuffer(GU_PSM_8888, (void*)FB_BYTES, BUF_W);
-	sceGuDispBuffer(SCR_W, SCR_H, (void*)0, BUF_W);
+	sceGuDrawBuffer(GU_PSM_8888, (void*)0, BUF_W);
+	sceGuDispBuffer(SCR_W, SCR_H, (void*)FB_BYTES, BUF_W);
 	sceGuOffset(2048 - SCR_W / 2, 2048 - SCR_H / 2);
 	sceGuViewport(2048, 2048, SCR_W, SCR_H);
 	sceGuScissor(0, 0, SCR_W, SCR_H);
@@ -326,21 +326,12 @@ static void video_init(void) {
 	sceGuSync(0, 0);
 	sceDisplayWaitVblankStart();
 	sceGuDisplay(GU_TRUE);
+	// the uncached VRAM mirror, as before (PPSSPP 1.20 showed a black screen here with 0x04000000 addresses)
+	void* bufs[3] = { (void*)0x44000000, (void*)(0x44000000 + FB_BYTES), (void*)(0x44000000 + 2 * FB_BYTES) };
+	pspurp_flip_init(&flip, 3, bufs, BUF_W, PSP_DISPLAY_PIXEL_FORMAT_8888);   // shows the cleared buffer 0
 }
 
 static uint32_t draws = 0, draw_skips = 0;
-
-// Show the pending frame. in_vblank: we just waited for the vblank -> switch at once (the old buffer is
-// free to draw into right away); otherwise latch it for the next vblank (no tearing).
-static void video_flip(int in_vblank) {
-	if (!frame_pending) return;
-	sceDisplaySetFrameBuf((void*)(0x44000000 + fb_draw * FB_BYTES), BUF_W, PSP_DISPLAY_PIXEL_FORMAT_8888,
-	                      in_vblank ? PSP_DISPLAY_SETBUF_IMMEDIATE : PSP_DISPLAY_SETBUF_NEXTFRAME);
-	flip_late = !in_vblank;
-	flip_vcount = sceDisplayGetVcount();
-	fb_draw ^= 1;
-	frame_pending = 0;
-}
 
 static void draw_2x(int tex_x0, int tex_y0) {
 	// exactly 2x: 240x136 source texels -> 480x272, in strips of 32 texels (64 pixels) for the texture cache
@@ -382,10 +373,8 @@ static void layer_upload(int i, const tic_vram* v, int transparent) {
 	sceKernelDcacheWritebackRange(layer_clut[i], sizeof layer_clut[i]);
 }
 
-// Draw the TIC-80 screen into the back buffer (shown by the next video_flip). Returns 0 when it skipped.
-static int video_present(void) {
-	// a late flip still shows the old buffer until the vblank: drawing into it now would tear
-	if (flip_late && sceDisplayGetVcount() == flip_vcount) { draw_skips++; return 0; }
+// Draw the TIC-80 screen into a free buffer and latch it for the next vblank.
+static void video_present(void) {
 	const tic_vram *v0, *v1;
 	int fast = tic_core_psp_layers((tic_mem*)tic, &v0, &v1);
 	int two = 0;
@@ -405,8 +394,9 @@ static int video_present(void) {
 		sceKernelDcacheWritebackRange(src, TIC80_FULLWIDTH * TIC80_FULLHEIGHT * 4);
 		cpu_frames++;
 	}
+	void* buf = pspurp_flip_next_draw(&flip);   // neither on screen nor latched: never waits
 	sceGuStart(GU_DIRECT, gu_list);
-	sceGuDrawBufferList(GU_PSM_8888, (void*)(fb_draw * FB_BYTES), BUF_W);
+	sceGuDrawBufferList(GU_PSM_8888, pspurp_flip_vram_off(buf), BUF_W);
 	if (fast) {
 		sceGuClutMode(GU_PSM_8888, 0, 0x0F, 0);
 		sceGuTexMode(GU_PSM_T4, 0, 0, 0);
@@ -434,9 +424,8 @@ static int video_present(void) {
 	}
 	sceGuFinish();
 	sceGuSync(0, 0);
-	frame_pending = 1;
+	pspurp_flip_present(&flip, buf);
 	draws++;
-	return 1;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -717,12 +706,8 @@ int main(int argc, char* argv[]) {
 		// pace on the vblank counter: one tick per vblank; a late tick runs at once, a long stall resyncs
 		unsigned int vc = sceDisplayGetVcount();
 		int late = (int)(vc - next_vcount) > 0;
-		if ((int)(next_vcount - vc) > 0) {
+		if ((int)(next_vcount - vc) > 0)
 			while ((int)(next_vcount - sceDisplayGetVcount()) > 0) sceDisplayWaitVblankStart();
-			video_flip(1);
-		} else {
-			video_flip(0);
-		}
 		if ((int)(vc - next_vcount) > 8) {
 			next_vcount = vc;
 			resyncs++;
