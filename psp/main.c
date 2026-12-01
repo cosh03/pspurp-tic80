@@ -118,8 +118,8 @@ __attribute__((noreturn)) void psp_fatal(const char* msg, const char* reason) {
 	audio_stop();
 	sceGuSync(0, 0);
 	pspDebugScreenInitEx((void*)0x44000000, PSP_DISPLAY_PIXEL_FORMAT_8888, 1);
-	pspDebugScreenSetBackColor(0xFF000066);
-	pspDebugScreenSetTextColor(0xFFFFFFFF);
+	pspDebugScreenSetBackColor(0xFF1E1212);   /* PSPURP theme bg #12121E (pspurp-theme/theme.json) */
+	pspDebugScreenSetTextColor(0xFFF2ECEC);
 	pspDebugScreenClear();
 	pspDebugScreenSetXY(0, 1);
 	pspDebugScreenPrintf(" The game stopped with an error:\n\n ");
