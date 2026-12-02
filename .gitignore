@@ -7,3 +7,4 @@ psp/gen/
 upstream/src/build/
 out/
 PARAM.SFO
+local.env

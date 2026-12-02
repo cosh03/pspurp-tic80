@@ -1,4 +1,4 @@
-# TIC-80 player for the PSP (PSPURP). Build: ./build.sh (on moonfall, see sync.sh). Lua carts only.
+# TIC-80 player for the PSP (PSPURP). Build: ./build.sh (on the build host, see sync.sh). Lua carts only.
 TARGET = tic80
 GIT_VERSION ?= dev
 U = ../upstream

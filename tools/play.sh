@@ -1,10 +1,12 @@
 #!/bin/bash
-# Runs ON MOONFALL. play.sh <outdir> <cart id> "<steps>"   (own Xvfb :94, PSPModel 1, silent)
+# Runs ON THE BUILD HOST. play.sh <outdir> <cart id> "<steps>"   (own Xvfb :94, PSPModel 1, silent)
 # Cart = rig games/<id>/<id>.tic, started through pspurp-launch.txt (CHAIN=1: through the chaintest launcher
 # stand-in with argv cart + return). Steps: wait:S kd:KEY ku:KEY tap:KEY shot:NAME
 # PPSSPP keys: z=Cross x=Circle a=Square s=Triangle space=Start Return=Select q/w=L/R arrows.
 OUT=$1; ID=$2; STEPS=$3; mkdir -p $OUT
-R=/home/moonfall/psp-easyrpg; B=$R/tic80-emu; export SDL_AUDIODRIVER=dummy
+ROOT=$(cd "$(dirname "$0")/.." && pwd); [ -f "$ROOT/local.env" ] && . "$ROOT/local.env"
+W=${PSPURP_WORKSPACE:-$(dirname "$ROOT")}   # workspace holding the sibling repos + emulator rigs
+R=$W; B=$R/tic80-emu; export SDL_AUDIODRIVER=dummy
 M=$B/home/.config/ppsspp; G=$M/PSP/GAME/PSPURP
 bash $R/pspurp-launcher/tools/repack.sh ${EBOOT:-$R/tic80-psp/psp/EBOOT.PBP} "PSPURP TIC-80" $G/players/tic80/EBOOT.PBP >/dev/null
 CART=ms0:/PSP/GAME/PSPURP/games/$ID/$ID.tic
@@ -27,7 +29,7 @@ for s in $STEPS; do
     kd) DISPLAY=:94 xdotool keydown --window $WID $a;;
     ku) DISPLAY=:94 xdotool keyup --window $WID $a;;
     tap) DISPLAY=:94 xdotool keydown --window $WID $a; sleep 0.15; DISPLAY=:94 xdotool keyup --window $WID $a;;
-    prof) /home/moonfall/.local/share/node22/bin/node $R/tools/prof.mjs 45094 $a $OUT/pcs.txt > $OUT/prof.log 2>&1 & ;;
+    prof) ${NODE:-node} $R/tools/prof.mjs 45094 $a $OUT/pcs.txt > $OUT/prof.log 2>&1 & ;;
     shot) DISPLAY=:94 import -window root -crop 1024x768+0+0 $OUT/$a.png 2>/dev/null;;
   esac
   kill -0 $PP 2>/dev/null || { echo "EMULATOR EXITED at $s"; break; }

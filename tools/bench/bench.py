@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TIC-80 PSP compatibility bench. Runs ON MOONFALL (see run.sh).
+"""TIC-80 PSP compatibility bench. Runs ON THE BUILD HOST (see run.sh).
 
   bench.py run <tag> [cart ids...]   every cart in carts/ (or the ids): host-pristine, host-ours, then PPSSPP
   bench.py report <tag> [<old tag>]  table (+ before/after counts)
@@ -11,7 +11,9 @@ psp = the BENCH EBOOT (scripted input, bench_input.h) in PPSSPP (PSPModel 1, 333
 import concurrent.futures as cf, json, os, re, shutil, subprocess, sys, time, zlib
 from collections import Counter
 
-B = os.path.expanduser("~/psp-easyrpg/tic80-bench")
+# workspace holding the sibling repos + rigs: $PSPURP_WORKSPACE, default = parent dir of this repo
+W = os.environ.get("PSPURP_WORKSPACE") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+B = f"{W}/tic80-bench"
 CARTS, BIN, EMU = os.environ.get("CARTS", f"{B}/carts"), f"{B}/bin", f"{B}/emu"
 SLOTS = int(os.environ.get("SLOTS", "4"))
 WALL = 60   # s per PSP run (the BENCH EBOOT stops itself after 1500 ticks or 40 s)
@@ -54,7 +56,7 @@ def psp_slot_setup(n):
     h = f"{EMU}/s{n}"
     m = f"{h}/.config/ppsspp"
     if not os.path.isdir(m):
-        src = os.path.expanduser("~/psp-easyrpg/tic80-emu/home/.config/ppsspp")
+        src = f"{W}/tic80-emu/home/.config/ppsspp"
         shutil.copytree(src, m, ignore=shutil.ignore_patterns("games", "AUDIO", "chain", "*.wav"))
         ini = f"{m}/PSP/SYSTEM/ppsspp.ini"
         s = open(ini).read().replace("DumpAudio = True", "DumpAudio = False")

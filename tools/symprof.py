@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Summarise tools/prof.mjs samples: self (pc) and inclusive (pc+ra+backtrace) by function.
 Usage: symprof.py pcs.txt fake08.elf [addr2line]"""
-import sys, subprocess, collections
+import os, sys, subprocess, collections
 pcs, elf = sys.argv[1], sys.argv[2]
-a2l = sys.argv[3] if len(sys.argv) > 3 else '/home/lish/psp-easyrpg/tc/pspdev/bin/psp-addr2line'
+def default_a2l():  # $PSPDEV, else <workspace>/tc/pspdev (workspace = $PSPURP_WORKSPACE or parent of the repo), else /usr/local/pspdev
+    w = os.environ.get('PSPURP_WORKSPACE') or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    d = os.environ.get('PSPDEV') or (f'{w}/tc/pspdev' if os.path.isdir(f'{w}/tc/pspdev') else '/usr/local/pspdev')
+    return f'{d}/bin/psp-addr2line'
+a2l = sys.argv[3] if len(sys.argv) > 3 else default_a2l()
 rows = [l.split() for l in open(pcs) if l.strip()]
 addrs = sorted({a for r in rows for a in r})
 out = subprocess.run([a2l, '-f', '-C', '-e', elf] + ['0x' + a for a in addrs], capture_output=True, text=True).stdout.splitlines()
