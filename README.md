@@ -1,3 +1,5 @@
+<p align="center"><a href="https://github.com/cosh03/pspurp"><img src="https://raw.githubusercontent.com/cosh03/pspurp/main/assets/brand/pspurp-logo-horizontal-2x.png" width="568" alt="PSPURP – PSP Ultimate Revival Project"></a></p>
+
 # PSPURP – TIC-80 Player for PSP
 
 **TIC-80 on PSP: play TIC-80 fantasy-console carts (Lua) on a custom firmware PSP – the real TIC-80 core with a
