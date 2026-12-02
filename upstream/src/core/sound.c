@@ -545,12 +545,44 @@ void tic_core_synth_sound(tic_mem* memory)
     tic_core* core = (tic_core*)memory;
     tic80* product = &core->memory.product;
 
+#if defined(__PSP__)
+    // Both channels come out the same when every channel's left and right stereo volumes match (no panning,
+    // the usual case): synthesize the left one only and duplicate it, half the synth time. The right channel's
+    // state stays idle meanwhile and becomes a copy of the left one when they start to differ, which is exactly
+    // what it would have been.
+    static bool mono = false;
+    const struct sound_ring_buf* rb = sound_ringbuf(core);
+    bool same = true;
+    for(s32 i = 0; i < TIC_SOUND_CHANNELS && same; ++i)
+        same = tic_tool_peek4(&rb->stereo, i * 2) == tic_tool_peek4(&rb->stereo, 1 + i * 2);
+
+    if(same)
+    {
+        s32 n = core->samplerate / TIC80_FRAMERATE;
+        stereo_synthesize(core, &core->state.registers.left, core->blip.left, 0);
+        blip_read_samples(core->blip.left, product->samples.buffer, n, TIC80_SAMPLE_CHANNELS);
+        for(s32 i = 0; i < n; ++i)
+            product->samples.buffer[2 * i + 1] = product->samples.buffer[2 * i];
+        mono = true;
+    }
+    else
+    {
+        if(mono)
+        {
+            blip_copy(core->blip.right, core->blip.left);
+            core->state.registers.right = core->state.registers.left;
+            mono = false;
+        }
+#endif
     // synthesize sound using the register values found from the tail of the ring buffer
     stereo_synthesize(core, &core->state.registers.left, core->blip.left, 0);
     stereo_synthesize(core, &core->state.registers.right, core->blip.right, 1);
 
     blip_read_samples(core->blip.left, product->samples.buffer, core->samplerate / TIC80_FRAMERATE, TIC80_SAMPLE_CHANNELS);
     blip_read_samples(core->blip.right, product->samples.buffer + 1, core->samplerate / TIC80_FRAMERATE, TIC80_SAMPLE_CHANNELS);
+#if defined(__PSP__)
+    }
+#endif
 
     // if the head has advanced, we can advance the tail too. Otherwise, we just
     // keep synthesizing audio using the last known register values, so at least we don't get crackles

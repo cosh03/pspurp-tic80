@@ -954,6 +954,7 @@ static void remapCallback(void* data, s32 x, s32 y, RemapResult* result)
     result->index = (u8)(getLuaNumber(lua, -3));
     result->flip = getLuaNumber(lua, -2);
     result->rotate = getLuaNumber(lua, -1);
+    lua_pop(lua, 3);   /* the 3 results stayed on the stack for every tile: the stack grew by 3 slots per tile */
 }
 
 static s32 lua_map(lua_State* lua)

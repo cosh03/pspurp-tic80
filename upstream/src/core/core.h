@@ -260,3 +260,15 @@ void tic_core_sound_tick_end(tic_mem* memory);
 // clang-format on
 
 #endif
+
+#if defined(__PSP__)
+// one screen row of the PSP GE blit (tic_core_psp_rows, core.c)
+typedef struct
+{
+    tic_palette pal0, pal1;
+    s8 ox0, oy0, ox1, oy1;
+    u8 clear1;
+    bool swapped;   // layer 0 is the vbank memory (vbank(1) was active), layer 1 the RAM screen
+} tic_psp_row;
+void tic_core_psp_rows(tic_mem* tic, tic_psp_row* rows, const tic_vram** bank_a, const tic_vram** bank_b);
+#endif

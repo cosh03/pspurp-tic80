@@ -59,6 +59,8 @@ samples. Returns number of samples actually read.  */
 int blip_read_samples( blip_t*, short out [], int count, int stereo );
 
 /** Frees buffer. No effect if NULL is passed. */
+void blip_copy( blip_t* dst, const blip_t* src );
+
 void blip_delete( blip_t* );
 
 

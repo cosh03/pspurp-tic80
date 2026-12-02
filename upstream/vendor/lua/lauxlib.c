@@ -1029,7 +1029,12 @@ static int panic (lua_State *L) {
 
 
 LUALIB_API lua_State *luaL_newstate (void) {
+#ifdef __PSP__   /* slab allocator for small blocks: newlib's malloc is slow under Lua's churn (psp/lua_alloc.c) */
+  extern void *psp_lua_alloc (void *ud, void *ptr, size_t osize, size_t nsize);
+  lua_State *L = lua_newstate(psp_lua_alloc, NULL);
+#else
   lua_State *L = lua_newstate(l_alloc, NULL);
+#endif
   if (L) lua_atpanic(L, &panic);
   return L;
 }

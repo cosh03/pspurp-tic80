@@ -1126,7 +1126,19 @@ static l_mem getdebt (global_State *g) {
 /*
 ** performs a basic GC step when collector is running
 */
+#ifdef PSP_GCSTATS   /* PSP test builds: time spent in GC steps (the player's stats line prints it) */
+unsigned int sceKernelGetSystemTimeLow(void);
+unsigned int psp_gc_us;
+static void luaC_step_ (lua_State *L);
 void luaC_step (lua_State *L) {
+  unsigned int t0 = sceKernelGetSystemTimeLow();
+  luaC_step_(L);
+  psp_gc_us += sceKernelGetSystemTimeLow() - t0;
+}
+static void luaC_step_ (lua_State *L) {
+#else
+void luaC_step (lua_State *L) {
+#endif
   global_State *g = G(L);
   l_mem debt = getdebt(g);  /* GC deficit (be paid now) */
   if (!g->gcrunning) {  /* not running? */

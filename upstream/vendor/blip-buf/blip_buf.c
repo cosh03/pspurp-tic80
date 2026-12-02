@@ -125,6 +125,13 @@ blip_t* blip_new( int size )
 	return m;
 }
 
+/* PSP: makes dst an exact copy of src (same size): the TIC-80 synth keeps the right channel's buffer idle
+while both channels would be identical and copies the left one over when they start to differ */
+void blip_copy( blip_t* dst, const blip_t* src )
+{
+	memcpy( dst, src, sizeof *src + (src->size + buf_extra) * sizeof (buf_t) );
+}
+
 void blip_delete( blip_t* m )
 {
 	if ( m != NULL )

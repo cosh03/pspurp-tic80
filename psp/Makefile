@@ -10,7 +10,7 @@ CORE_SRC = $(U)/src/tic.c $(U)/src/cart.c $(U)/src/tools.c $(U)/src/fontmap.c $(
            $(U)/src/fftdata.c $(U)/src/vqtdata.c $(U)/src/ext/fft.c $(U)/src/ext/vqt.c $(U)/src/ext/vqt_kernel.c \
            $(U)/vendor/blip-buf/blip_buf.c
 LUA_SRC  = $(filter-out $(U)/vendor/lua/lua.c $(U)/vendor/lua/luac.c,$(wildcard $(U)/vendor/lua/*.c))
-PSP_SRC  = main.c lastrun.c psp_exec.c pspurp_flip.c pspurp_controls.c
+PSP_SRC  = main.c lua_alloc.c lastrun.c psp_exec.c pspurp_flip.c pspurp_controls.c
 
 OBJS = $(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(PSP_SRC))
 
@@ -21,6 +21,10 @@ INCDIR = $(U)/include $(U)/src $(U)/vendor/lua $(U)/vendor/blip-buf gen
 # the bigger values ran a cart out of memory). LUA32=0: desktop doubles (soft-float, slow).
 LUA32 ?= 1
 OPT ?= -O2 -g
+# the hot files below: -O2, not -O3. On the PSP (16 KB I-cache, no L2) -O3 made drawTile 34 KB and
+# luaV_execute 9.6 KB; at -O2 (7.5 / 7.6 KB) EMUUROM's world build took 21.4 s instead of 23.3 s on hardware.
+# PPSSPP counts instructions, not cache misses, and cannot show this.
+HOT_OPT ?= -O2
 DEFS = -D__PSP__ -DTIC_BUILD_WITH_LUA -DTIC_RUNTIME_STATIC -DLUA_COMPAT_5_2 -DBUILD_DEPRECATED -DTIC80_FFT_UNSUPPORTED \
        -DPSP_GIT_VERSION=\"$(GIT_VERSION)\"
 ifeq ($(LUA32),1)
@@ -71,5 +75,5 @@ $(U)/src/core/draw.o: CFLAGS += -fsingle-precision-constant
 
 -include $(OBJS:.o=.d)
 
-# the interpreter and the drawing code are the hot paths
-$(patsubst %.c,%.o,$(LUA_SRC)) $(U)/src/api/luaapi.o $(U)/src/core/draw.o $(U)/src/core/core.o: CFLAGS += -O3
+# the interpreter and the drawing code are the hot paths (HOT_OPT above)
+$(patsubst %.c,%.o,$(LUA_SRC)) $(U)/src/api/luaapi.o $(U)/src/core/draw.o $(U)/src/core/core.o: CFLAGS += $(HOT_OPT)

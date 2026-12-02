@@ -1150,4 +1150,57 @@ bool tic_core_psp_layers(tic_mem* tic, const tic_vram** v0, const tic_vram** v1)
     *v1 = vbank1(core);
     return !((*v0)->vars.offset.x || (*v0)->vars.offset.y || (*v1)->vars.offset.x || (*v1)->vars.offset.y);
 }
+
+// PSP: runs the blit callbacks (BDR for every row, SCN for the screen rows) in exactly the order
+// tic_core_blit_ex does, but instead of converting pixels records what each screen row is drawn with: the
+// two palettes, offsets and the clear colour of layer 1, read after that row's callbacks like the CPU blit.
+// The player then draws the 4-bit screens with the GE, one CLUT per run of equal rows. The border is not
+// recorded (the PSP shows only the 240x136 screen). bank_a/bank_b: the two physical screen buffers.
+void tic_core_psp_rows(tic_mem* tic, tic_psp_row* rows, const tic_vram** bank_a, const tic_vram** bank_b)
+{
+    tic_core* core = (tic_core*)tic;
+    tic_blit_callback clb = {.scanline = scanline, .border = border, .menu = NULL};
+    bool callbacks = core->state.initialized && (core->state.has_scn || core->state.has_bdr);
+
+    *bank_a = &core->memory.ram->vram;
+    *bank_b = &core->state.vbank.mem;
+
+    for(s32 row = 0; row < TIC80_FULLHEIGHT - TIC80_MARGIN_BOTTOM; ++row)
+    {
+        if(callbacks)
+        {
+            clb.border(tic, row, clb.data);
+            if(row == 0)
+                clb.scanline(tic, 0, clb.data);
+            else if(row > TIC80_MARGIN_TOP && row < (TIC80_HEIGHT + TIC80_MARGIN_TOP))
+                clb.scanline(tic, row - TIC80_MARGIN_TOP, clb.data);
+        }
+
+        if(row < TIC80_MARGIN_TOP) continue;
+
+        tic_psp_row* r = &rows[row - TIC80_MARGIN_TOP];
+        const tic_vram* v0 = vbank0(core);
+        const tic_vram* v1 = vbank1(core);
+        r->swapped = core->state.vbank.id != 0;
+        r->pal0 = v0->palette;
+        r->pal1 = v1->palette;
+        r->ox0 = v0->vars.offset.x;
+        r->oy0 = v0->vars.offset.y;
+        r->ox1 = v1->vars.offset.x;
+        r->oy1 = v1->vars.offset.y;
+        r->clear1 = v1->vars.clear;
+
+        if(!callbacks)
+        {
+            // no callbacks: every row is the same as the first
+            for(s32 i = 1; i < TIC80_HEIGHT; i++) rows[i] = rows[0];
+            break;
+        }
+    }
+
+    // the CPU blit runs the remaining border rows too (their callbacks may have side effects)
+    if(callbacks)
+        for(s32 row = TIC80_FULLHEIGHT - TIC80_MARGIN_BOTTOM; row < TIC80_FULLHEIGHT; ++row)
+            clb.border(tic, row, clb.data);
+}
 #endif

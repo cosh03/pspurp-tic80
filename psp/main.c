@@ -4,8 +4,10 @@
 //   No argv: pspurp-launch.txt next to the EBOOT (rom=..., return=...), else <EBOOT dir>/game.tic.
 //
 // Screen: the 240x136 TIC-80 screen scaled exactly 2x to 480x272 by the GE (uncached display list,
-// triple-buffered flips latched at vblank, pspurp_flip.c). Sound: the TIC-80 synth (4 channels mixed to stereo) at 24000 Hz, pushed into a ring
-// that a sceAudio SRC thread plays with a small rate control (60 ticks/s vs the 59.94 Hz vblank).
+// triple-buffered flips latched at vblank, pspurp_flip.c; SCN/BDR palette effects drawn per row run, no CPU colour
+// conversion). Sound: the TIC-80 synth (4 channels mixed to stereo) at 24000 Hz, run by the sceAudio SRC thread itself
+// as it needs samples, so the sound stays continuous when the cart runs below 60 ticks/s.
+// Lua: small blocks from a slab allocator (lua_alloc.c), newlib's malloc was slow under Lua's churn.
 // pmem: <game folder>/<cart name>.pmem (1 KB), saved when it changes and on exit / sleep.
 // Quit: L+R+Start, HOME, exit() from the cart, error screen, out of memory -> psp_leave().
 
@@ -31,6 +33,7 @@
 #include "tic.h"
 #include "script.h"
 #include "tools.h"
+#include "core/core.h"
 #include "psp_exec.h"
 #include "lastrun.h"
 #include "pspurp_controls.h"
@@ -77,6 +80,7 @@ static volatile int cart_error = 0;
 
 static void pmem_save(int force);
 static void audio_stop(void);
+unsigned psp_lua_slab_kb(void);
 
 // ---------------------------------------------------------------------------------------------
 // leaving
@@ -212,23 +216,41 @@ static int callback_thread(SceSize a, void* b) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// audio: main thread pushes RATE/60 (400) frames per tick into a ring; the output thread plays 512-frame blocks
+// audio: the output thread synthesises the sound itself, one TIC-80 frame (RATE/60 = 400 stereo frames) whenever
+// it needs more, and plays 512-frame blocks. TIC-80 keeps the sound registers of each tick in a small ring (written
+// at the tick's end, read by tic80_sound, made for an audio thread); when no new tick has arrived the synth keeps
+// playing the last registers. So the sound stays continuous when the cart runs below 60 ticks/s (before, only
+// ticks produced sound: at 30 ticks/s the output ran dry every other block = constant underruns/crackle). After
+// STALE_FRAMES without a new tick (a cart busy for a long time) it goes silent instead of droning one note.
 
-#define RING_FRAMES 8192            // ~370 ms
+#define RING_FRAMES 2048            // power of two, > OUT_FRAMES + one TIC-80 frame
 #define OUT_FRAMES 512
+#define STALE_FRAMES 15             // 250 ms
 static uint32_t ring[RING_FRAMES];  // stereo s16 frames
-static volatile uint32_t ring_w = 0, ring_r = 0;   // free-running frame counters
+static uint32_t ring_w = 0, ring_r = 0;   // free-running frame counters (audio thread only)
 static uint32_t __attribute__((aligned(64))) outbuf[2][OUT_FRAMES];
 static SceUID out_thread = -1;
 static volatile int audio_term = 0, audio_running = 0;
-static volatile uint32_t audio_underruns = 0, audio_errors = 0;
+static volatile uint32_t audio_errors = 0, audio_stale = 0;   // audio_stale: synth frames silenced (cart stalled)
+static volatile uint32_t synth_us = 0;
 
-static void ring_push(const s16* samples, int frames) {
+static void synth_frame(void) {
+	const int frames = RATE / TIC80_FRAMERATE;
+	tic_core* core = (tic_core*)tic;
+	static unsigned stale;
+	int fresh = core->state.sound_ringbuf_tail != core->state.sound_ringbuf_head;
+	stale = fresh ? 0 : stale + 1;
 	uint32_t w = ring_w;
-	uint32_t fill = w - ring_r;
-	if (fill + frames > RING_FRAMES) return;   // output stalled (sleep): drop
-	for (int i = 0; i < frames; i++) {
-		ring[(w + i) & (RING_FRAMES - 1)] = ((uint16_t)samples[2 * i]) | ((uint32_t)(uint16_t)samples[2 * i + 1] << 16);
+	if (suspended || stale > STALE_FRAMES) {
+		for (int i = 0; i < frames; i++) ring[(w + i) & (RING_FRAMES - 1)] = 0;
+		if (stale > STALE_FRAMES) audio_stale++;
+	} else {
+		uint32_t t0 = sceKernelGetSystemTimeLow();
+		tic80_sound(tic);
+		synth_us += sceKernelGetSystemTimeLow() - t0;
+		const s16* smp = tic->samples.buffer;
+		for (int i = 0; i < frames; i++)
+			ring[(w + i) & (RING_FRAMES - 1)] = ((uint16_t)smp[2 * i]) | ((uint32_t)(uint16_t)smp[2 * i + 1] << 16);
 	}
 	ring_w = w + frames;
 }
@@ -237,40 +259,12 @@ static int audio_main(SceSize a, void* b) {
 	pspSdkDisableFPUExceptions();
 	int reserved = sceAudioSRCChReserve(OUT_FRAMES, RATE, 2) >= 0;
 	if (!reserved) audio_errors++;
-	// rate control: consume step (16.16) frames per output frame; aim the ring at ~4 output blocks
-	const uint32_t target = OUT_FRAMES * 4;
-	uint32_t pos_frac = 0;
-	int bi = 0, started = 0;
+	int bi = 0;
 	while (!audio_term) {
 		uint32_t* out = outbuf[bi];
-		uint32_t fill = ring_w - ring_r;
-		if (!started && fill >= target) started = 1;
-		if (!started || suspended) {
-			memset(out, 0, sizeof outbuf[0]);
-		} else {
-			// +-0.5 % around 1.0 depending on the fill
-			int32_t diff = (int32_t)fill - (int32_t)target;
-			if (diff > (int32_t)target) diff = target;
-			if (diff < -(int32_t)target) diff = -(int32_t)target;
-			uint32_t step = 65536 + diff * 328 / (int32_t)target;
-			uint32_t r = ring_r;
-			int i = 0;
-			for (; i < OUT_FRAMES; i++) {
-				if (r == ring_w) break;
-				out[i] = ring[r & (RING_FRAMES - 1)];
-				pos_frac += step;
-				r += pos_frac >> 16;
-				pos_frac &= 0xFFFF;
-				if ((int32_t)(ring_w - r) < 0) r = ring_w;
-			}
-			ring_r = r;
-			if (i < OUT_FRAMES) {
-				uint32_t last = i ? out[i - 1] : 0;
-				for (; i < OUT_FRAMES; i++) out[i] = last;
-				audio_underruns++;
-				started = 0;   // refill to the target before playing again
-			}
-		}
+		while (ring_w - ring_r < OUT_FRAMES) synth_frame();
+		for (int i = 0; i < OUT_FRAMES; i++) out[i] = ring[(ring_r + i) & (RING_FRAMES - 1)];
+		ring_r += OUT_FRAMES;
 		sceKernelDcacheWritebackRange(out, sizeof outbuf[0]);
 		if (!reserved) {
 			sceKernelDelayThread(100000);
@@ -292,7 +286,7 @@ static int audio_main(SceSize a, void* b) {
 
 static void audio_start(void) {
 	audio_term = 0;
-	out_thread = sceKernelCreateThread("tic audio", audio_main, 0x12, 0x4000, PSP_THREAD_ATTR_USER, NULL);
+	out_thread = sceKernelCreateThread("tic audio", audio_main, 0x12, 0x10000, PSP_THREAD_ATTR_USER, NULL);
 	if (out_thread >= 0 && sceKernelStartThread(out_thread, 0, NULL) >= 0) audio_running = 1;
 }
 static void audio_stop(void) {
@@ -308,7 +302,7 @@ static void audio_stop(void) {
 // ---------------------------------------------------------------------------------------------
 // video
 
-static unsigned int __attribute__((aligned(64))) gu_list_mem[8192];
+static unsigned int __attribute__((aligned(64))) gu_list_mem[32768];   // 128 KB: up to 2x136 row runs
 static unsigned int* gu_list;   // uncached alias of gu_list_mem
 static u32* tex = NULL;         // 256x144 ABGR (TIC-80's full screen with border), 16-byte aligned
 // three 512x272 RGBA8888 screen buffers in VRAM (0x000000-0x198000; textures live in RAM). Each frame is
@@ -350,59 +344,131 @@ static void video_init(void) {
 
 static uint32_t draws = 0, draw_skips = 0;
 
-static void draw_2x(int tex_x0, int tex_y0) {
-	// exactly 2x: 240x136 source texels -> 480x272, in strips of 32 texels (64 pixels) for the texture cache
-	const int strips = (TIC80_WIDTH + 31) / 32;
-	SpriteVertex* v = (SpriteVertex*)sceGuGetMemory(2 * strips * sizeof(SpriteVertex));
-	int n = 0;
-	for (int sx = 0; sx < TIC80_WIDTH; sx += 32) {
-		int w = TIC80_WIDTH - sx < 32 ? TIC80_WIDTH - sx : 32;
-		v[n++] = (SpriteVertex){ (unsigned short)(tex_x0 + sx), (unsigned short)tex_y0, (short)(sx * 2), 0, 0 };
-		v[n++] = (SpriteVertex){ (unsigned short)(tex_x0 + sx + w), (unsigned short)(tex_y0 + TIC80_HEIGHT),
-		                         (short)((sx + w) * 2), SCR_H, 0 };
-	}
-	sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, n, 0, v);
-}
 
-// GE fast path: both screen layers as 4-bit textures (TIC-80 packs pixels like GU_PSM_T4: left pixel in the
-// low nibble) with their 16-colour palettes as CLUTs; layer 1 over layer 0 with its clear colour transparent.
+// GE path: both screen layers as 4-bit textures (TIC-80 packs pixels like GU_PSM_T4: left pixel in the low nibble)
+// with their 16-colour palettes as CLUTs; layer 1 over layer 0 with its clear colour transparent. SCN()/BDR()
+// callbacks and screen offsets are handled per row: tic_core_psp_rows runs the callbacks in the CPU blit's order and
+// records each row's palettes/offsets, and every run of rows that look the same is one sprite strip with its own
+// CLUT. Before, any cart with SCN or BDR (gradients, palette effects) used TIC-80's CPU colour conversion: ~5 ms
+// a frame on the PSP, 30-35% of the time at 60 fps. A cart that writes the screen from inside SCN/BDR (the CPU
+// blit reads each row after its callback) falls back to the CPU blit for good.
 #define T4_STRIDE 128   // bytes per texture row (256 texels; 240 used)
-static u8 __attribute__((aligned(16))) layer_t4[2][T4_STRIDE * TIC80_HEIGHT];
-static u32 __attribute__((aligned(16))) layer_clut[2][16];
-bool tic_core_psp_layers(tic_mem* tic, const tic_vram** v0, const tic_vram** v1);
-static uint32_t fast_frames = 0, cpu_frames = 0;
+static u8 __attribute__((aligned(16))) layer_t4[2][T4_STRIDE * TIC80_HEIGHT];   // [0] = RAM screen, [1] = vbank memory
+static u32 __attribute__((aligned(16))) row_clut[2][TIC80_HEIGHT][16];          // CLUT of the run starting at a row
+static tic_psp_row psp_rows[TIC80_HEIGHT];
+static const tic_vram *bank_a, *bank_b;
+static int cpu_blit_only = 0;
+static uint32_t ge_frames = 0, cpu_frames = 0;
 
-static int layer_used(const tic_vram* v) {   // any pixel of layer 1 not in its clear colour?
-	u32 c = v->vars.clear;
+static void bank_copy(int i, const tic_vram* v) {
+	const u8* src = v->screen.data;
+	for (int r = 0; r < TIC80_HEIGHT; r++) memcpy(layer_t4[i] + r * T4_STRIDE, src + r * (TIC80_WIDTH / 2), TIC80_WIDTH / 2);
+}
+static int bank_same(int i, const tic_vram* v) {
+	const u8* src = v->screen.data;
+	for (int r = 0; r < TIC80_HEIGHT; r++)
+		if (memcmp(layer_t4[i] + r * T4_STRIDE, src + r * (TIC80_WIDTH / 2), TIC80_WIDTH / 2)) return 0;
+	return 1;
+}
+static int bank_used(int i, u8 clear) {   // any pixel not in the clear colour?
+	u32 c = clear & 15;
 	c |= c << 4; c |= c << 8; c |= c << 16;
-	const u32* p = (const u32*)v->screen.data;
-	for (int i = 0; i < TIC80_WIDTH * TIC80_HEIGHT / 8; i++) if (p[i] != c) return 1;
+	for (int r = 0; r < TIC80_HEIGHT; r++) {
+		const u32* p = (const u32*)(layer_t4[i] + r * T4_STRIDE);
+		for (int k = 0; k < TIC80_WIDTH / 8; k++) if (p[k] != c) return 1;
+	}
 	return 0;
 }
 
-static void layer_upload(int i, const tic_vram* v, int transparent) {
-	const u8* src = v->screen.data;
-	for (int r = 0; r < TIC80_HEIGHT; r++) memcpy(layer_t4[i] + r * T4_STRIDE, src + r * (TIC80_WIDTH / 2), TIC80_WIDTH / 2);
-	tic_blitpal pal = tic_tool_palette_blit(&v->palette, TIC80_PIXEL_COLOR_RGBA8888);
-	memcpy(layer_clut[i], pal.data, sizeof layer_clut[i]);
-	if (transparent) layer_clut[i][v->vars.clear] &= 0x00FFFFFF;
-	sceKernelDcacheWritebackRange(layer_t4[i], sizeof layer_t4[i]);
-	sceKernelDcacheWritebackRange(layer_clut[i], sizeof layer_clut[i]);
+// texels [u, u+w) of texture rows [v, v+h) -> screen pixels starting at (x, y) (TIC-80 coordinates), 2x, in
+// strips of 32 texels for the texture cache
+static void draw_span(int u, int v, int w, int h, int x, int y) {
+	int strips = (w + 31) / 32;
+	SpriteVertex* vt = (SpriteVertex*)sceGuGetMemory(2 * strips * sizeof(SpriteVertex));
+	int n = 0;
+	for (int sx = 0; sx < w; sx += 32) {
+		int sw = w - sx < 32 ? w - sx : 32;
+		vt[n++] = (SpriteVertex){ (unsigned short)(u + sx), (unsigned short)v, (short)((x + sx) * 2), (short)(y * 2), 0 };
+		vt[n++] = (SpriteVertex){ (unsigned short)(u + sx + sw), (unsigned short)(v + h), (short)((x + sx + sw) * 2), (short)((y + h) * 2), 0 };
+	}
+	sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, n, 0, vt);
+}
+
+static inline int wrap(int a, int m) { a %= m; return a < 0 ? a + m : a; }
+
+// draws one layer (0 or 1) row run by row run
+static void draw_layer(int layer) {
+	int bound = -1;   // texture currently set (bank index)
+	int y = 0;
+	while (y < TIC80_HEIGHT) {
+		const tic_psp_row* r = &psp_rows[y];
+		const tic_palette* pal = layer ? &r->pal1 : &r->pal0;
+		int ox = layer ? r->ox1 : r->ox0, oy = layer ? r->oy1 : r->oy0;
+		int bank = layer ^ (r->swapped ? 1 : 0);   // layer 0 = RAM screen unless vbank(1) is active
+		int sy = wrap(y + oy, TIC80_HEIGHT);
+		int h = 1;
+		while (y + h < TIC80_HEIGHT && sy + h < TIC80_HEIGHT) {   // extend over equal rows (source rows contiguous)
+			const tic_psp_row* q = &psp_rows[y + h];
+			if ((q->swapped != r->swapped) || (layer ? (q->ox1 != r->ox1 || q->oy1 != r->oy1 || q->clear1 != r->clear1)
+			                                         : (q->ox0 != r->ox0 || q->oy0 != r->oy0)))
+				break;
+			if (memcmp(layer ? &q->pal1 : &q->pal0, pal, sizeof *pal)) break;
+			h++;
+		}
+		u32* clut = row_clut[layer][y];
+		tic_blitpal bp = tic_tool_palette_blit(pal, TIC80_PIXEL_COLOR_RGBA8888);
+		memcpy(clut, bp.data, 16 * sizeof(u32));
+		if (layer) clut[r->clear1 & 15] &= 0x00FFFFFF;
+		sceKernelDcacheWritebackRange(clut, 16 * sizeof(u32));
+		sceGuClutLoad(2, clut);   // 2 blocks of 8 colours
+		if (bank != bound) {
+			sceGuTexImage(0, 256, 256, 256, layer_t4[bank]);
+			bound = bank;
+		}
+		sceGuTexFlush();
+		int x0 = wrap(ox, TIC80_WIDTH);
+		if (!x0) draw_span(0, sy, TIC80_WIDTH, h, 0, y);
+		else {   // pixel x shows source x + x0 (wrapping)
+			draw_span(x0, sy, TIC80_WIDTH - x0, h, 0, y);
+			draw_span(0, sy, x0, h, TIC80_WIDTH - x0, y);
+		}
+		y += h;
+	}
+}
+
+static void draw_2x(int tex_x0, int tex_y0) {   // the CPU blit's 256x144 texture: its 240x136 screen part
+	draw_span(tex_x0, tex_y0, TIC80_WIDTH, TIC80_HEIGHT, 0, 0);
 }
 
 // Draw the TIC-80 screen into a free buffer and latch it for the next vblank.
 static void video_present(void) {
-	const tic_vram *v0, *v1;
-	int fast = tic_core_psp_layers((tic_mem*)tic, &v0, &v1);
-	int two = 0;
 	const u32* src = NULL;
-	if (fast) {
-		layer_upload(0, v0, 0);
-		two = layer_used(v1);
-		if (two) layer_upload(1, v1, 1);
-		fast_frames++;
+	int two = 0;
+#ifdef BLITCHECK   // test builds: TIC-80's CPU blit as the reference (runs the callbacks one extra time)
+	if (!cpu_blit_only) tic_core_blit((tic_mem*)tic);
+#endif
+	if (!cpu_blit_only) {
+		bank_a = &((tic_core*)tic)->memory.ram->vram;   // the two physical screens (tic_core_psp_rows returns the same)
+		bank_b = &((tic_core*)tic)->state.vbank.mem;
+		bank_copy(0, bank_a);
+		bank_copy(1, bank_b);
+		tic_core_psp_rows((tic_mem*)tic, psp_rows, &bank_a, &bank_b);
+		if (!bank_same(0, bank_a) || !bank_same(1, bank_b)) {
+			// SCN/BDR wrote to the screen: the CPU blit reads each row after its callback; use it from now on
+			lr_line("note", "screen written from SCN/BDR: CPU blit from now on");
+			cpu_blit_only = 1;
+			bank_copy(0, bank_a);
+			bank_copy(1, bank_b);
+		}
+		for (int y = 0; y < TIC80_HEIGHT && !two; y++) {   // layer 1 shown anywhere?
+			int b1 = psp_rows[y].swapped ? 0 : 1;
+			if (y == 0 || psp_rows[y].swapped != psp_rows[y - 1].swapped || psp_rows[y].clear1 != psp_rows[y - 1].clear1)
+				two = bank_used(b1, psp_rows[y].clear1);
+		}
+		sceKernelDcacheWritebackRange(layer_t4, sizeof layer_t4);
+		ge_frames++;
 	} else {
-		tic_core_blit((tic_mem*)tic);   // SCN/BDR callbacks or offsets: TIC-80's own CPU blit
+		tic_core_blit((tic_mem*)tic);   // TIC-80's own CPU blit
 		src = tic->screen;
 		if ((uintptr_t)src & 15) {
 			memcpy(tex, src, TIC80_FULLWIDTH * TIC80_FULLHEIGHT * 4);
@@ -414,22 +480,16 @@ static void video_present(void) {
 	void* buf = pspurp_flip_next_draw(&flip);   // neither on screen nor latched: never waits
 	sceGuStart(GU_DIRECT, gu_list);
 	sceGuDrawBufferList(GU_PSM_8888, pspurp_flip_vram_off(buf), BUF_W);
-	if (fast) {
+	if (!src) {
 		sceGuClutMode(GU_PSM_8888, 0, 0x0F, 0);
 		sceGuTexMode(GU_PSM_T4, 0, 0, 0);
 		sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
-		sceGuClutLoad(2, layer_clut[0]);   // 2 blocks of 8 colours
-		sceGuTexImage(0, 256, 256, 256, layer_t4[0]);
-		sceGuTexFlush();
-		draw_2x(0, 0);
+		draw_layer(0);
 		if (two) {
 			sceGuEnable(GU_ALPHA_TEST);
 			sceGuAlphaFunc(GU_GREATER, 0, 0xFF);
 			sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
-			sceGuClutLoad(2, layer_clut[1]);
-			sceGuTexImage(0, 256, 256, 256, layer_t4[1]);
-			sceGuTexFlush();
-			draw_2x(0, 0);
+			draw_layer(1);
 			sceGuDisable(GU_ALPHA_TEST);
 		}
 	} else {
@@ -441,6 +501,23 @@ static void video_present(void) {
 	}
 	sceGuFinish();
 	sceGuSync(0, 0);
+#ifdef BLITCHECK
+	if (!src) {
+		const u32* ref = tic->screen;
+		const u32* fb = (const u32*)buf;
+		unsigned bad = 0;
+		for (int y = 0; y < TIC80_HEIGHT; y++)
+			for (int x = 0; x < TIC80_WIDTH; x++) {
+				u32 a = ref[(y + TIC80_MARGIN_TOP) * TIC80_FULLWIDTH + x + TIC80_MARGIN_LEFT] & 0xFFFFFF;
+				u32 g = fb[(y * 2) * BUF_W + x * 2] & 0xFFFFFF, g2 = fb[(y * 2 + 1) * BUF_W + x * 2 + 1] & 0xFFFFFF;
+				if (a != g || a != g2) { if (!bad) lr_printf("blitcheck", "first diff x=%d y=%d cpu=%06X ge=%06X", x, y, (unsigned)a, (unsigned)g); bad++; }
+			}
+		static unsigned bad_frames, checked;
+		checked++;
+		if (bad) bad_frames++;
+		if ((checked % 300) == 0) lr_printf("blitcheck", "frames=%u bad_frames=%u", checked, bad_frames);
+	}
+#endif
 	pspurp_flip_present(&flip, buf);
 	draws++;
 }
@@ -513,6 +590,9 @@ static void load_controls(int reload) {
 	} else pspurp_controls_watch(game_dir);
 }
 
+#ifdef AUTOINPUT
+#include "autoinput.h"
+#endif
 static tic80_input read_input(void) {
 	tic80_input in;
 	memset(&in, 0, sizeof in);
@@ -520,6 +600,9 @@ static tic80_input read_input(void) {
 	sceCtrlPeekBufferPositive(&pad, 1);
 	if (pspurp_controls_changed()) load_controls(1);   // the HOME menu saved new controls (stage 3)
 	unsigned int b = pad.Buttons;
+#ifdef AUTOINPUT
+	b |= autoinput_buttons();
+#endif
 #ifdef BENCH   // compatibility bench build: scripted input (tools/bench/bench_input.h)
 	{
 		static unsigned bt;
@@ -589,6 +672,9 @@ static tic80_input read_input(void) {
 
 static int traces = 0;
 static void on_trace(const char* text, u8 color) {
+#ifdef AUTOINPUT
+	autoinput_trace(text);
+#endif
 	if (traces++ < 20) lr_line("trace", text);
 }
 static void on_error(const char* info) {
@@ -702,7 +788,8 @@ int main(int argc, char* argv[]) {
 		char* s = strrchr(eboot_dir, '/');
 		if (s) *s = 0;
 	}
-	if (argc > 1 && argv[1] && argv[1][0]) {
+	// argv[1] = "pspurp-return=..." (PSPURP's dev boot / launcher return tag) is not a cart: use pspurp-launch.txt
+	if (argc > 1 && argv[1] && argv[1][0] && strncmp(argv[1], "pspurp-return=", 14)) {
 		snprintf(cart_path, sizeof cart_path, "%s", argv[1]);
 		if (argc > 2 && argv[2]) snprintf(return_path, sizeof return_path, "%s", argv[2]);
 	} else {
@@ -798,9 +885,8 @@ int main(int argc, char* argv[]) {
 	uint64_t bench_t0 = lr_t0;
 #endif
 	uint32_t ticks = 0, ticks0 = 0, draws0 = 0, worst = 0, resyncs = 0;
-	uint64_t present_us = 0, sound_us = 0;
+	uint64_t present_us = 0;
 	int first = 1, skipped_last = 0;
-	int frames = RATE / TIC80_FRAMERATE;
 
 	while (!exit_requested) {
 		// pace on the vblank counter: one tick per vblank; a late tick runs at once, a long stall resyncs
@@ -821,13 +907,15 @@ int main(int argc, char* argv[]) {
 		// a late tick skips the screen conversion + GE draw (the cart still runs every tick)
 		if (first) lr_milestone("first_tick_start");   // compiles the code + runs the cart's top level, then TIC()
 		tic80_tick_noblit(tic, in, counter, freq);
+		uint32_t tick_us = (uint32_t)(sceKernelGetSystemTimeWide() - t0);
 		if (first) lr_milestone(cart_error ? "first_tick_error" : "first_tick_done");
 		if (cart_error == 2) { lr_line("oom", "Lua: not enough memory"); psp_fatal(error_text, "oom"); }
 		if (cart_error) psp_fatal(error_text, "error");
-		// a late tick skips its draw, but at most 2 in a row: a cart slower than 60 ticks/s still shows every
-		// 3rd tick (skipping every late tick showed ~4 fps while the cart ran at 40 ticks/s; the draw of a
-		// SCN/BDR cart runs its Lua callbacks, so drawing every tick would slow the game itself down)
-		if (first || !late || skipped_last >= 2) {
+		// a late tick skips its draw, but at most 2 in a row (the draw of a SCN/BDR cart runs its Lua callbacks,
+		// so drawing every tick would slow the game itself down). Only when skipping can help: a tick that alone
+		// takes longer than a frame can never catch up to 60 ticks/s, and skipping its draw only showed every 3rd
+		// tick (EMUUROM on the PSP: 11 ticks/s shown at 4 fps). Those ticks are all drawn.
+		if (first || !late || skipped_last >= 2 || tick_us > 16000) {
 			skipped_last = 0;
 			uint32_t p0 = sceKernelGetSystemTimeLow();
 			video_present();
@@ -837,10 +925,6 @@ int main(int argc, char* argv[]) {
 			draw_skips++;
 			skipped_last++;
 		}
-		uint32_t s0 = sceKernelGetSystemTimeLow();
-		tic80_sound(tic);
-		sound_us += sceKernelGetSystemTimeLow() - s0;
-		ring_push(tic->samples.buffer, frames);
 		if (first) { first = 0; lr_milestone("first_frame"); }
 		ticks++;
 		if ((ticks & 63) == 0) pmem_save(0);
@@ -853,14 +937,22 @@ int main(int argc, char* argv[]) {
 			uint32_t dt = (uint32_t)(now - lr_t0);
 			unsigned f10 = (unsigned)((uint64_t)(draws - draws0) * 10000000 / dt);
 			unsigned t10 = (unsigned)((uint64_t)(ticks - ticks0) * 10000000 / dt);
-			char st[240];
-			snprintf(st, sizeof st, "fps=%u.%u ticks=%u.%u busy=%u%% video=%u%% snd=%u%% ge_frames=%u cpu_frames=%u worst_ms=%u underruns=%u audio_err=%u resyncs=%u free_kb=%u heap_used_kb=%u",
+			char st[320];
+#ifdef PSP_GCSTATS
+			extern unsigned int psp_gc_us;
+			unsigned gcp = (unsigned)((uint64_t)psp_gc_us * 100 / dt);
+			psp_gc_us = 0;
+#else
+			unsigned gcp = 0;
+#endif
+			snprintf(st, sizeof st, "fps=%u.%u ticks=%u.%u busy=%u%% video=%u%% snd=%u%% gc=%u%% ge_frames=%u cpu_frames=%u worst_ms=%u silent=%u audio_err=%u resyncs=%u free_kb=%u heap_used_kb=%u slab_kb=%u",
 			         f10 / 10, f10 % 10, t10 / 10, t10 % 10, (unsigned)(busy * 100 / dt),
-			         (unsigned)(present_us * 100 / dt), (unsigned)(sound_us * 100 / dt), (unsigned)fast_frames, (unsigned)cpu_frames, (unsigned)(worst / 1000),
-			         (unsigned)audio_underruns, (unsigned)audio_errors, (unsigned)resyncs,
-			         (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)mallinfo().uordblks / 1024);
+			         (unsigned)(present_us * 100 / dt), (unsigned)((uint64_t)synth_us * 100 / dt), gcp, (unsigned)ge_frames, (unsigned)cpu_frames, (unsigned)(worst / 1000),
+			         (unsigned)audio_stale, (unsigned)audio_errors, (unsigned)resyncs,
+			         (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)mallinfo().uordblks / 1024, psp_lua_slab_kb());
+			synth_us = 0;
 			lr_stats(st);
-			lr_t0 = now; ticks0 = ticks; draws0 = draws; worst = 0; busy = 0; present_us = sound_us = 0; fast_frames = cpu_frames = 0;
+			lr_t0 = now; ticks0 = ticks; draws0 = draws; worst = 0; busy = 0; present_us = 0; ge_frames = cpu_frames = 0;
 		}
 		if (suspended) pmem_save(1);
 #ifdef BENCH   // the end of the scripted run: a line for the bench, 2 s for its screenshot, then leave
