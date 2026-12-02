@@ -33,6 +33,7 @@
 #include "tools.h"
 #include "psp_exec.h"
 #include "lastrun.h"
+#include "pspurp_controls.h"
 #include "pspurp_flip.h"
 #ifdef BENCH
 #include "../tools/bench/bench_input.h"
@@ -434,6 +435,56 @@ static void video_present(void) {
 #define STICK_DEAD 48
 static unsigned int pad_now = 0;
 
+// Per-game controls.cfg (PSPURP, pspurp-launcher docs/CONTROLS.md). Loaded once: ctl_pad[i] = PSP buttons that press
+// TIC-80 gamepad button i (up down left right a b x y), ctl_key[] = PSP buttons -> TIC keyboard key. No file: the
+// built-in layout below.
+static int ctl_active = 0, ctl_stick = 1, ctl_nkeys = 0;
+static unsigned ctl_pad[8];
+static struct { unsigned mask; u8 key; } ctl_key[32];
+
+static int tic_key_by_name(const char* n) {
+	static const char* const named[] = { "minus", "equals", "leftbracket", "rightbracket", "backslash", "semicolon",
+		"apostrophe", "grave", "comma", "period", "slash", "space", "tab", "return", "backspace", "delete", "insert",
+		"pageup", "pagedown", "home", "end", "up", "down", "left", "right", "capslock", "ctrl", "shift", "alt",
+		"escape", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12" };
+	if (n[0] && !n[1]) {
+		char ch = n[0] >= 'A' && n[0] <= 'Z' ? n[0] + 32 : n[0];
+		if (ch >= 'a' && ch <= 'z') return tic_key_a + (ch - 'a');
+		if (ch >= '0' && ch <= '9') return tic_key_0 + (ch - '0');
+	}
+	if (pctl_strieq(n, "enter")) return tic_key_return;
+	for (int i = 0; i < (int)(sizeof named / sizeof named[0]); i++)
+		if (pctl_strieq(n, named[i])) return tic_key_minus + i;
+	return -1;
+}
+
+static void load_controls(void) {
+	static pspurp_controls c;
+	if (!pspurp_controls_load(&c, game_dir, "tic80")) return;
+	static const char* const pads[8] = { "up", "down", "left", "right", "a", "b", "x", "y" };
+	ctl_active = 1;
+	for (int i = 0; i < PCTL_N; i++) {
+		const char* v = c.act[i];
+		pspurp_action a;
+		while (pspurp_action_next(&v, &a)) {
+			if (!strcmp(a.kind, "tic")) {
+				for (int k = 0; k < 8; k++) if (pctl_strieq(a.arg, pads[k])) ctl_pad[k] |= pspurp_ctl_masks[i];
+			} else if (!strcmp(a.kind, "key")) {
+				int k = tic_key_by_name(a.arg);
+				if (k < 0) { lr_line("controls_unknown_key", a.arg); continue; }
+				if (ctl_nkeys < (int)(sizeof ctl_key / sizeof ctl_key[0])) {
+					ctl_key[ctl_nkeys].mask = pspurp_ctl_masks[i];
+					ctl_key[ctl_nkeys++].key = (u8)k;
+				}
+			}
+		}
+	}
+	ctl_stick = !pctl_strieq(c.stick, "off") && !pctl_strieq(c.stick, "none");
+	lr_printf("controls", "preset=%s stick=%s up=%x down=%x left=%x right=%x a=%x b=%x x=%x y=%x keys=%d", c.preset,
+	          ctl_stick ? "dpad" : "off", ctl_pad[0], ctl_pad[1], ctl_pad[2], ctl_pad[3], ctl_pad[4], ctl_pad[5],
+	          ctl_pad[6], ctl_pad[7], ctl_nkeys);
+}
+
 static tic80_input read_input(void) {
 	tic80_input in;
 	memset(&in, 0, sizeof in);
@@ -453,7 +504,7 @@ static tic80_input read_input(void) {
 		if (s & BB_START) b |= PSP_CTRL_START;
 	}
 #endif
-	int ax = (int)pad.Lx - 128, ay = (int)pad.Ly - 128;
+	int ax = ctl_stick ? (int)pad.Lx - 128 : 0, ay = ctl_stick ? (int)pad.Ly - 128 : 0;
 	if (ax < -STICK_DEAD) b |= PSP_CTRL_LEFT;
 	if (ax > STICK_DEAD) b |= PSP_CTRL_RIGHT;
 	if (ay < -STICK_DEAD) b |= PSP_CTRL_UP;
@@ -463,6 +514,24 @@ static tic80_input read_input(void) {
 	if ((b & quit) == quit) exit_requested = 1;
 
 	tic80_gamepad* g = &in.gamepads.first;
+	if (ctl_active) {   // the game's controls.cfg
+		g->up = !!(b & ctl_pad[0]);
+		g->down = !!(b & ctl_pad[1]);
+		g->left = !!(b & ctl_pad[2]);
+		g->right = !!(b & ctl_pad[3]);
+		g->a = !!(b & ctl_pad[4]);
+		g->b = !!(b & ctl_pad[5]);
+		g->x = !!(b & ctl_pad[6]);
+		g->y = !!(b & ctl_pad[7]);
+		int k = 0;
+		for (int i = 0; i < ctl_nkeys && k < 4; i++) {
+			if (!(b & ctl_key[i].mask)) continue;
+			int dup = 0;
+			for (int j = 0; j < k; j++) dup |= in.keyboard.keys[j] == ctl_key[i].key;
+			if (!dup) in.keyboard.keys[k++] = ctl_key[i].key;
+		}
+		return in;
+	}
 	g->up = !!(b & PSP_CTRL_UP);
 	g->down = !!(b & PSP_CTRL_DOWN);
 	g->left = !!(b & PSP_CTRL_LEFT);
@@ -633,6 +702,7 @@ int main(int argc, char* argv[]) {
 		          lr_heap_kb_value());
 	}
 
+	load_controls();
 	sceCtrlSetSamplingCycle(0);
 	sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 	video_init();
