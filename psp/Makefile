@@ -49,6 +49,9 @@ EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = PSPURP TIC-80
 PSP_EBOOT_ICON ?= ICON0.PNG
 PSP_FW_VERSION = 500
+# MEMSIZE=1: the launcher's LoadExec honours it (AGS/LOVE get ~43 MB heap); MEMSIZE=2 left TIC-80 with 22 MB
+# and long sessions ran the heap dry (abort() after ~100 s on the PSP).
+PSP_LARGE_MEMORY = 1
 BUILD_PRX = 0
 
 PSPSDK = $(shell psp-config --pspsdk-path)

@@ -4,7 +4,7 @@
 //   No argv: pspurp-launch.txt next to the EBOOT (rom=..., return=...), else <EBOOT dir>/game.tic.
 //
 // Screen: the 240x136 TIC-80 screen scaled exactly 2x to 480x272 by the GE (uncached display list,
-// triple-buffered flips latched at vblank, pspurp_flip.c). Sound: the TIC-80 synth (4 channels mixed to stereo) at 22050 Hz, pushed into a ring
+// triple-buffered flips latched at vblank, pspurp_flip.c). Sound: the TIC-80 synth (4 channels mixed to stereo) at 24000 Hz, pushed into a ring
 // that a sceAudio SRC thread plays with a small rate control (60 ticks/s vs the 59.94 Hz vblank).
 // pmem: <game folder>/<cart name>.pmem (1 KB), saved when it changes and on exit / sleep.
 // Quit: L+R+Start, HOME, exit() from the cart, error screen, out of memory -> psp_leave().
@@ -51,7 +51,11 @@ PSP_MAIN_THREAD_STACK_SIZE_KB(512);   // Lua parser/compiler recursion on big ca
 #define SCR_W 480
 #define SCR_H 272
 #define BUF_W 512
-#define RATE 22050
+// TIC-80 synthesises CLOCKRATE/60 clocks per tick into blip_buf but reads only RATE/60 samples: with 22050
+// (367.5 per tick) half a sample stayed behind every tick, the blip buffer (RATE/10) filled after ~4400 ticks
+// and blip_end_frame's assert aborted the game after 1-2 minutes. The rate must be a multiple of 60.
+#define RATE 24000
+_Static_assert(RATE % 60 == 0, "TIC-80 reads RATE/60 samples per tick: RATE must be a multiple of 60");
 #ifndef STATS_US
 #define STATS_US 30000000
 #endif
@@ -117,6 +121,9 @@ __attribute__((noreturn)) void psp_fatal(const char* msg, const char* reason) {
 	if (in_fatal++) psp_leave(reason);
 	if (!msg || !*msg) msg = "Error (details in lastrun.log)";
 	if (!lr_has_error()) lr_line("error", msg);
+	{ struct mallinfo mi = mallinfo();   /* heap state at the failure: tells OOM from other aborts */
+	  lr_printf("mem", "fatal heap_used_kb=%u heap_arena_kb=%u heap_kb=%u", (unsigned)mi.uordblks / 1024,
+	            (unsigned)mi.arena / 1024, lr_heap_kb_value()); }
 	audio_stop();
 	sceGuSync(0, 0);
 	pspDebugScreenInitEx((void*)0x44000000, PSP_DISPLAY_PIXEL_FORMAT_8888, 1);
@@ -157,7 +164,16 @@ void __wrap_exit(int code) {
 	lr_line("note", "exit() called");
 	psp_leave(home_requested ? "home" : "quit");
 }
-void __wrap_abort(void) { psp_fatal("abort() called (an assertion or a fatal library error)", "error"); }
+void __wrap_abort(void) {
+	/* the caller and code pointers on the stack: psp-addr2line -fe tic80.elf <addr> names the failing path */
+	unsigned ra = (unsigned)(uintptr_t)__builtin_return_address(0), *sp = (unsigned*)__builtin_frame_address(0);
+	extern char _start[], _etext[];
+	char b[200]; int n = snprintf(b, sizeof b, "ra=%08X stack=", ra);
+	for (int i = 0; i < 256 && n < (int)sizeof b - 10; i++)
+		if (sp[i] >= (unsigned)(uintptr_t)_start && sp[i] < (unsigned)(uintptr_t)_etext) n += snprintf(b + n, sizeof b - n, "%08X ", sp[i]);
+	lr_line("abort", b);
+	psp_fatal("abort() called (an assertion or a fatal library error)", "error");
+}
 
 // TIC-80 allocates with malloc: a NULL there is reported by the caller as an error or crashes. Report OOM
 // from the Lua allocator path (the only big dynamic user) through the lastrun log + error screen.
@@ -196,7 +212,7 @@ static int callback_thread(SceSize a, void* b) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// audio: main thread pushes 367 frames per tick into a ring; the output thread plays 512-frame blocks
+// audio: main thread pushes RATE/60 (400) frames per tick into a ring; the output thread plays 512-frame blocks
 
 #define RING_FRAMES 8192            // ~370 ms
 #define OUT_FRAMES 512
@@ -824,11 +840,11 @@ int main(int argc, char* argv[]) {
 			unsigned f10 = (unsigned)((uint64_t)(draws - draws0) * 10000000 / dt);
 			unsigned t10 = (unsigned)((uint64_t)(ticks - ticks0) * 10000000 / dt);
 			char st[240];
-			snprintf(st, sizeof st, "fps=%u.%u ticks=%u.%u busy=%u%% video=%u%% snd=%u%% ge_frames=%u cpu_frames=%u worst_ms=%u underruns=%u audio_err=%u resyncs=%u free_kb=%u",
+			snprintf(st, sizeof st, "fps=%u.%u ticks=%u.%u busy=%u%% video=%u%% snd=%u%% ge_frames=%u cpu_frames=%u worst_ms=%u underruns=%u audio_err=%u resyncs=%u free_kb=%u heap_used_kb=%u",
 			         f10 / 10, f10 % 10, t10 / 10, t10 % 10, (unsigned)(busy * 100 / dt),
 			         (unsigned)(present_us * 100 / dt), (unsigned)(sound_us * 100 / dt), (unsigned)fast_frames, (unsigned)cpu_frames, (unsigned)(worst / 1000),
 			         (unsigned)audio_underruns, (unsigned)audio_errors, (unsigned)resyncs,
-			         (unsigned)sceKernelTotalFreeMemSize() / 1024);
+			         (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)mallinfo().uordblks / 1024);
 			lr_stats(st);
 			lr_t0 = now; ticks0 = ticks; draws0 = draws; worst = 0; busy = 0; present_us = sound_us = 0; fast_frames = cpu_frames = 0;
 		}
