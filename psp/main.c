@@ -474,31 +474,43 @@ static int tic_key_by_name(const char* n) {
 	return -1;
 }
 
-static void load_controls(void) {
+// Built at start and again when the HOME menu signals new controls (stage 3, live: reload = 1).
+static unsigned ctl_block = 0;   // after a reload: PSP inputs held at the swap, ignored until let go
+static void load_controls(int reload) {
 	static pspurp_controls c;
-	if (!pspurp_controls_load(&c, game_dir, "tic80")) return;
 	static const char* const pads[8] = { "up", "down", "left", "right", "a", "b", "x", "y" };
-	ctl_active = 1;
-	for (int i = 0; i < PCTL_N; i++) {
-		const char* v = c.act[i];
-		pspurp_action a;
-		while (pspurp_action_next(&v, &a)) {
-			if (!strcmp(a.kind, "tic")) {
-				for (int k = 0; k < 8; k++) if (pctl_strieq(a.arg, pads[k])) ctl_pad[k] |= pspurp_ctl_masks[i];
-			} else if (!strcmp(a.kind, "key")) {
-				int k = tic_key_by_name(a.arg);
-				if (k < 0) { lr_line("controls_unknown_key", a.arg); continue; }
-				if (ctl_nkeys < (int)(sizeof ctl_key / sizeof ctl_key[0])) {
-					ctl_key[ctl_nkeys].mask = pspurp_ctl_masks[i];
-					ctl_key[ctl_nkeys++].key = (u8)k;
+	ctl_active = 0;
+	ctl_stick = 1;
+	ctl_nkeys = 0;
+	memset(ctl_pad, 0, sizeof ctl_pad);
+	int have = pspurp_controls_load(&c, game_dir, "tic80");
+	if (have) {
+		ctl_active = 1;
+		for (int i = 0; i < PCTL_N; i++) {
+			const char* v = c.act[i];
+			pspurp_action a;
+			while (pspurp_action_next(&v, &a)) {
+				if (!strcmp(a.kind, "tic")) {
+					for (int k = 0; k < 8; k++) if (pctl_strieq(a.arg, pads[k])) ctl_pad[k] |= pspurp_ctl_masks[i];
+				} else if (!strcmp(a.kind, "key")) {
+					int k = tic_key_by_name(a.arg);
+					if (k < 0) { lr_line("controls_unknown_key", a.arg); continue; }
+					if (ctl_nkeys < (int)(sizeof ctl_key / sizeof ctl_key[0])) {
+						ctl_key[ctl_nkeys].mask = pspurp_ctl_masks[i];
+						ctl_key[ctl_nkeys++].key = (u8)k;
+					}
 				}
 			}
 		}
+		ctl_stick = !pctl_strieq(c.stick, "off") && !pctl_strieq(c.stick, "none");
+		lr_printf("controls", "preset=%s stick=%s up=%x down=%x left=%x right=%x a=%x b=%x x=%x y=%x keys=%d", c.preset,
+		          ctl_stick ? "dpad" : "off", ctl_pad[0], ctl_pad[1], ctl_pad[2], ctl_pad[3], ctl_pad[4], ctl_pad[5],
+		          ctl_pad[6], ctl_pad[7], ctl_nkeys);
 	}
-	ctl_stick = !pctl_strieq(c.stick, "off") && !pctl_strieq(c.stick, "none");
-	lr_printf("controls", "preset=%s stick=%s up=%x down=%x left=%x right=%x a=%x b=%x x=%x y=%x keys=%d", c.preset,
-	          ctl_stick ? "dpad" : "off", ctl_pad[0], ctl_pad[1], ctl_pad[2], ctl_pad[3], ctl_pad[4], ctl_pad[5],
-	          ctl_pad[6], ctl_pad[7], ctl_nkeys);
+	if (reload) {
+		lr_printf("note", "controls: reloaded (preset %s)", have ? c.preset : "built-in");
+		ctl_block = ~0u;   // everything held now reads as released until let go (no stuck key across the swap)
+	} else pspurp_controls_watch(game_dir);
 }
 
 static tic80_input read_input(void) {
@@ -506,6 +518,7 @@ static tic80_input read_input(void) {
 	memset(&in, 0, sizeof in);
 	SceCtrlData pad;
 	sceCtrlPeekBufferPositive(&pad, 1);
+	if (pspurp_controls_changed()) load_controls(1);   // the HOME menu saved new controls (stage 3)
 	unsigned int b = pad.Buttons;
 #ifdef BENCH   // compatibility bench build: scripted input (tools/bench/bench_input.h)
 	{
@@ -525,6 +538,7 @@ static tic80_input read_input(void) {
 	if (ax > STICK_DEAD) b |= PSP_CTRL_RIGHT;
 	if (ay < -STICK_DEAD) b |= PSP_CTRL_UP;
 	if (ay > STICK_DEAD) b |= PSP_CTRL_DOWN;
+	if (ctl_block) { ctl_block &= b; b &= ~ctl_block; }
 	pad_now = b;
 	const unsigned int quit = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START;
 	if ((b & quit) == quit) exit_requested = 1;
@@ -718,7 +732,7 @@ int main(int argc, char* argv[]) {
 		          lr_heap_kb_value());
 	}
 
-	load_controls();
+	load_controls(0);
 	sceCtrlSetSamplingCycle(0);
 	sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 	video_init();
