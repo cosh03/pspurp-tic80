@@ -103,5 +103,5 @@ cd psp && ./build.sh          # EBOOT.PBP + import-table check (CLEAN=1 for a cl
 
 ## License
 
-MIT – see [LICENSE](LICENSE): PSP front end, tools and tests © 2026 cosh; TIC-80 (`upstream/`) © 2017 Vadim Grigoruk,
+MIT – see [LICENSE](LICENSE): PSP front end, tools and tests © 2026 PSPURP contributors; TIC-80 (`upstream/`) © 2017 Vadim Grigoruk,
 MIT. blip_buf is LGPL-2.1 (linked statically: keep its source available, as this repo does).
