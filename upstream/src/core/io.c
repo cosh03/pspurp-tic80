@@ -31,6 +31,13 @@ static_assert(sizeof(tic80_mouse) == 4, "tic80_mouse");
 static_assert(sizeof(tic80_keyboard) == 4, "tic80_keyboard");
 static_assert(sizeof(tic80_input) == 12, "tic80_input");
 
+// PSPURP: what the cart polls (btn/btnp ids, key/keyp codes, mouse()), read by the PSP front end for
+// controls-seen.txt. Set bits only: a load and an or per call.
+u32 tic_psp_seen_btn;
+u32 tic_psp_seen_key[4];
+u32 tic_psp_seen_mouse;
+#define SEEN_KEY(k) (tic_psp_seen_key[((u32)(k) >> 5) & 3] |= 1u << ((k) & 31))
+
 static bool isKeyPressed(const tic80_keyboard* input, tic_key key)
 {
     for(s32 i = 0; i < TIC80_KEY_BUFFER; i++)
@@ -43,6 +50,7 @@ static bool isKeyPressed(const tic80_keyboard* input, tic_key key)
 u32 tic_api_btnp(tic_mem* tic, s32 index, s32 hold, s32 period)
 {
     tic_core* core = (tic_core*)tic;
+    if(index >= 0) tic_psp_seen_btn |= 1u << (index & 31);
 
     if(index < 0)
     {
@@ -65,6 +73,7 @@ u32 tic_api_btnp(tic_mem* tic, s32 index, s32 hold, s32 period)
 u32 tic_api_btn(tic_mem* tic, s32 index)
 {
     tic_core* core = (tic_core*)tic;
+    if(index >= 0) tic_psp_seen_btn |= 1u << (index & 31);
 
     if(index < 0)
     {
@@ -87,6 +96,7 @@ u32 tic_api_btnr(tic_mem* tic, s32 index)
 
 bool tic_api_key(tic_mem* tic, tic_key key)
 {
+    if(key > tic_key_unknown) SEEN_KEY(key);
     return key > tic_key_unknown
                ? isKeyPressed(&tic->ram->input.keyboard, key)
                : tic->ram->input.keyboard.data;
@@ -98,6 +108,7 @@ bool tic_api_keyp(tic_mem* tic, tic_key key, s32 hold, s32 period)
 
     if(key > tic_key_unknown)
     {
+        SEEN_KEY(key);
         bool prevDown = hold >= 0 && period >= 0 && core->state.keyboard.holds[key] >= (u32)hold
                             ? period && core->state.keyboard.holds[key] % period
                                   ? isKeyPressed(&core->state.keyboard.previous, key)
@@ -173,6 +184,7 @@ bool tic_api_keyr(tic_mem* tic, tic_key key)
 
 tic_point tic_api_mouse(tic_mem* memory)
 {
+    tic_psp_seen_mouse = 1;
     return memory->ram->input.mouse.relative
                ? (tic_point){memory->ram->input.mouse.rx, memory->ram->input.mouse.ry}
                : (tic_point){memory->ram->input.mouse.x - TIC80_OFFSET_LEFT, memory->ram->input.mouse.y - TIC80_OFFSET_TOP};

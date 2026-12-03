@@ -440,6 +440,33 @@ static void draw_2x(int tex_x0, int tex_y0) {   // the CPU blit's 256x144 textur
 	draw_span(tex_x0, tex_y0, TIC80_WIDTH, TIC80_HEIGHT, 0, 0);
 }
 
+static int pointer_on, pointer_x, pointer_y;   // set by read_input in virtual-mouse mode
+
+// The virtual mouse pointer: a small arrow (TIC-80 pixels at 2x), white with a black edge, tip at (x, y)
+static void draw_pointer(int x, int y) {
+	static const char* const arrow[] = { "X", "XX", "XWX", "XWWX", "XWWWX", "XWWWWX", "XWWXXX", "XXWX", "X XWX", "   X" };
+	typedef struct { u32 color; short x, y, z; } ColorVertex;
+	ColorVertex* v = (ColorVertex*)sceGuGetMemory(2 * 40 * sizeof(ColorVertex));
+	int n = 0;
+	for (int r = 0; r < (int)(sizeof arrow / sizeof arrow[0]); r++) {
+		const char* row = arrow[r];
+		for (int c = 0; row[c]; ) {
+			char ch = row[c];
+			int len = 1;
+			while (row[c + len] == ch) len++;
+			if (ch != ' ' && n < 80) {
+				u32 col = ch == 'W' ? 0xFFFFFFFF : 0xFF000000;
+				v[n++] = (ColorVertex){ col, (short)((x + c) * 2), (short)((y + r) * 2), 0 };
+				v[n++] = (ColorVertex){ col, (short)((x + c + len) * 2), (short)((y + r + 1) * 2), 0 };
+			}
+			c += len;
+		}
+	}
+	sceGuDisable(GU_TEXTURE_2D);
+	sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, n, 0, v);
+	sceGuEnable(GU_TEXTURE_2D);
+}
+
 // Draw the TIC-80 screen into a free buffer and latch it for the next vblank.
 static void video_present(void) {
 	const u32* src = NULL;
@@ -499,6 +526,7 @@ static void video_present(void) {
 		sceGuTexFlush();
 		draw_2x(TIC80_MARGIN_LEFT, TIC80_MARGIN_TOP);
 	}
+	if (pointer_on) draw_pointer(pointer_x, pointer_y);
 	sceGuFinish();
 	sceGuSync(0, 0);
 #ifdef BLITCHECK
@@ -531,24 +559,99 @@ static unsigned int pad_now = 0;
 // Per-game controls.cfg (PSPURP, pspurp-launcher docs/CONTROLS.md). Loaded once: ctl_pad[i] = PSP buttons that press
 // TIC-80 gamepad button i (up down left right a b x y), ctl_key[] = PSP buttons -> TIC keyboard key. No file: the
 // built-in layout below.
-static int ctl_active = 0, ctl_stick = 1, ctl_nkeys = 0;
-static unsigned ctl_pad[8];
+// stick: 0 off, 1 the d-pad, 2 the virtual mouse (it moves the pointer; mouse:1/2/3 actions click)
+enum { STICK_OFF, STICK_DPAD, STICK_MOUSE };
+static int ctl_active = 0, ctl_stick = STICK_DPAD, ctl_nkeys = 0;
+static unsigned ctl_pad[8], ctl_click[3];   // click: PSP buttons for the left, right, middle mouse button
 static struct { unsigned mask; u8 key; } ctl_key[32];
+static float mouse_x = TIC80_WIDTH / 2, mouse_y = TIC80_HEIGHT / 2;   // the virtual mouse, TIC-80 screen pixels
+
+static const char* const tic_key_named[] = { "minus", "equals", "leftbracket", "rightbracket", "backslash", "semicolon",
+	"apostrophe", "grave", "comma", "period", "slash", "space", "tab", "return", "backspace", "delete", "insert",
+	"pageup", "pagedown", "home", "end", "up", "down", "left", "right", "capslock", "ctrl", "shift", "alt",
+	"escape", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12" };
+#define TIC_KEY_NAMED ((int)(sizeof tic_key_named / sizeof tic_key_named[0]))
+
+// a TIC-80 key code's name as the controls files spell it ("" when unknown)
+static void tic_key_name(int code, char* out) {
+	out[0] = 0;
+	if (code >= tic_key_a && code <= tic_key_z) { out[0] = (char)('a' + code - tic_key_a); out[1] = 0; }
+	else if (code >= tic_key_0 && code <= tic_key_9) { out[0] = (char)('0' + code - tic_key_0); out[1] = 0; }
+	else if (code >= tic_key_minus && code - tic_key_minus < TIC_KEY_NAMED) strcpy(out, tic_key_named[code - tic_key_minus]);
+}
 
 static int tic_key_by_name(const char* n) {
-	static const char* const named[] = { "minus", "equals", "leftbracket", "rightbracket", "backslash", "semicolon",
-		"apostrophe", "grave", "comma", "period", "slash", "space", "tab", "return", "backspace", "delete", "insert",
-		"pageup", "pagedown", "home", "end", "up", "down", "left", "right", "capslock", "ctrl", "shift", "alt",
-		"escape", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12" };
+	const char* const* named = tic_key_named;
 	if (n[0] && !n[1]) {
 		char ch = n[0] >= 'A' && n[0] <= 'Z' ? n[0] + 32 : n[0];
 		if (ch >= 'a' && ch <= 'z') return tic_key_a + (ch - 'a');
 		if (ch >= '0' && ch <= '9') return tic_key_0 + (ch - '0');
 	}
 	if (pctl_strieq(n, "enter")) return tic_key_return;
-	for (int i = 0; i < (int)(sizeof named / sizeof named[0]); i++)
+	for (int i = 0; i < TIC_KEY_NAMED; i++)
 		if (pctl_strieq(n, named[i])) return tic_key_minus + i;
 	return -1;
+}
+
+// ---- controls-seen.txt: what the cart polled while playing (btn/btnp ids, key/keyp codes, mouse()) ----
+// The app reads it at the next sync ("asked for while playing" + the editors' pickers). Lines are whole actions
+// (tic:a, key:w, mouse:1); new ones are appended (checked every 64 ticks and at the end), at most 64 lines. The
+// file's own lines are read back first, so a restart adds nothing twice. Engine side: core/io.c sets the bits.
+extern u32 tic_psp_seen_btn, tic_psp_seen_key[4], tic_psp_seen_mouse;
+static u32 seen_btn_done, seen_key_done[4], seen_mouse_done;
+static int seen_loaded, seen_lines;
+static const char* const tic_pad_names[8] = { "up", "down", "left", "right", "a", "b", "x", "y" };
+
+static void seen_mark(const char* a) {
+	if (!strncmp(a, "tic:", 4)) {
+		for (int k = 0; k < 8; k++) if (pctl_strieq(a + 4, tic_pad_names[k])) seen_btn_done |= 1u << k;
+	} else if (!strncmp(a, "mouse:", 6)) seen_mouse_done = 1;
+	else {
+		int k = tic_key_by_name(!strncmp(a, "key:", 4) ? a + 4 : a);
+		if (k >= 0) seen_key_done[(k >> 5) & 3] |= 1u << (k & 31);
+	}
+}
+
+static void seen_flush(void) {
+	u32 nb = tic_psp_seen_btn & 0xFF & ~seen_btn_done, nm = tic_psp_seen_mouse && !seen_mouse_done, nk = 0;
+	for (int i = 0; i < 4; i++) nk |= tic_psp_seen_key[i] & ~seen_key_done[i];
+	if (!nb && !nm && !nk) return;
+	char path[300];
+	snprintf(path, sizeof path, "%s/controls-seen.txt", game_dir);
+	int fresh = 1;
+	if (!seen_loaded) {
+		seen_loaded = 1;
+		FILE* f = fopen(path, "r");
+		if (f) {
+			char line[64];
+			while (fgets(line, sizeof line, f)) {
+				fresh = 0;
+				char* e = line + strlen(line);
+				while (e > line && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+				if (line[0] && line[0] != '#') { seen_mark(line); seen_lines++; }
+			}
+			fclose(f);
+		}
+		nb &= ~seen_btn_done;
+		nm = nm && !seen_mouse_done;
+	} else fresh = 0;
+	FILE* f = fopen(path, "a");
+	if (!f) { seen_btn_done |= nb; seen_mouse_done |= nm; for (int i = 0; i < 4; i++) seen_key_done[i] |= tic_psp_seen_key[i]; return; }
+	if (fresh) fputs("# PSPURP: inputs the game polled while playing (TIC-80 player)\n", f);
+	for (int k = 0; k < 8 && seen_lines < 64; k++)
+		if (nb & (1u << k)) { fprintf(f, "tic:%s\n", tic_pad_names[k]); seen_lines++; }
+	seen_btn_done |= tic_psp_seen_btn & 0xFF;
+	if (nm && seen_lines < 64) { fputs("mouse:1\n", f); seen_lines++; }
+	seen_mouse_done |= tic_psp_seen_mouse;
+	for (int k = 1; k < 128 && seen_lines < 64; k++) {
+		if (!(tic_psp_seen_key[k >> 5] & ~seen_key_done[k >> 5] & (1u << (k & 31)))) continue;
+		char n[16];
+		tic_key_name(k, n);
+		if (n[0]) { fprintf(f, "key:%s\n", n); seen_lines++; }
+		seen_key_done[k >> 5] |= 1u << (k & 31);
+	}
+	for (int i = 0; i < 4; i++) seen_key_done[i] |= tic_psp_seen_key[i];
+	fclose(f);
 }
 
 // Built at start and again when the HOME menu signals new controls (stage 3, live: reload = 1).
@@ -557,9 +660,10 @@ static void load_controls(int reload) {
 	static pspurp_controls c;
 	static const char* const pads[8] = { "up", "down", "left", "right", "a", "b", "x", "y" };
 	ctl_active = 0;
-	ctl_stick = 1;
+	ctl_stick = STICK_DPAD;
 	ctl_nkeys = 0;
 	memset(ctl_pad, 0, sizeof ctl_pad);
+	memset(ctl_click, 0, sizeof ctl_click);
 	int have = pspurp_controls_load(&c, game_dir, "tic80");
 	if (have) {
 		ctl_active = 1;
@@ -569,6 +673,11 @@ static void load_controls(int reload) {
 			while (pspurp_action_next(&v, &a)) {
 				if (!strcmp(a.kind, "tic")) {
 					for (int k = 0; k < 8; k++) if (pctl_strieq(a.arg, pads[k])) ctl_pad[k] |= pspurp_ctl_masks[i];
+				} else if (!strcmp(a.kind, "mouse") || !strcmp(a.kind, "click")) {
+					int k = pctl_strieq(a.arg, "1") || pctl_strieq(a.arg, "left") ? 0
+					      : pctl_strieq(a.arg, "2") || pctl_strieq(a.arg, "right") ? 1
+					      : pctl_strieq(a.arg, "3") || pctl_strieq(a.arg, "middle") ? 2 : -1;
+					if (k >= 0) ctl_click[k] |= pspurp_ctl_masks[i];
 				} else if (!strcmp(a.kind, "key")) {
 					int k = tic_key_by_name(a.arg);
 					if (k < 0) { lr_line("controls_unknown_key", a.arg); continue; }
@@ -579,10 +688,12 @@ static void load_controls(int reload) {
 				}
 			}
 		}
-		ctl_stick = !pctl_strieq(c.stick, "off") && !pctl_strieq(c.stick, "none");
-		lr_printf("controls", "preset=%s stick=%s up=%x down=%x left=%x right=%x a=%x b=%x x=%x y=%x keys=%d", c.preset,
-		          ctl_stick ? "dpad" : "off", ctl_pad[0], ctl_pad[1], ctl_pad[2], ctl_pad[3], ctl_pad[4], ctl_pad[5],
-		          ctl_pad[6], ctl_pad[7], ctl_nkeys);
+		ctl_stick = pctl_strieq(c.stick, "off") || pctl_strieq(c.stick, "none") ? STICK_OFF
+		          : pctl_strieq(c.stick, "mouse") ? STICK_MOUSE : STICK_DPAD;
+		lr_printf("controls", "preset=%s stick=%s up=%x down=%x left=%x right=%x a=%x b=%x x=%x y=%x keys=%d click=%x,%x,%x",
+		          c.preset, ctl_stick == STICK_MOUSE ? "mouse" : ctl_stick ? "dpad" : "off", ctl_pad[0], ctl_pad[1],
+		          ctl_pad[2], ctl_pad[3], ctl_pad[4], ctl_pad[5], ctl_pad[6], ctl_pad[7], ctl_nkeys, ctl_click[0],
+		          ctl_click[1], ctl_click[2]);
 	}
 	if (reload) {
 		lr_printf("note", "controls: reloaded (preset %s)", have ? c.preset : "built-in");
@@ -616,12 +727,39 @@ static tic80_input read_input(void) {
 		if (s & BB_START) b |= PSP_CTRL_START;
 	}
 #endif
-	int ax = ctl_stick ? (int)pad.Lx - 128 : 0, ay = ctl_stick ? (int)pad.Ly - 128 : 0;
-	if (ax < -STICK_DEAD) b |= PSP_CTRL_LEFT;
-	if (ax > STICK_DEAD) b |= PSP_CTRL_RIGHT;
-	if (ay < -STICK_DEAD) b |= PSP_CTRL_UP;
-	if (ay > STICK_DEAD) b |= PSP_CTRL_DOWN;
+	int ax = (int)pad.Lx - 128, ay = (int)pad.Ly - 128;
+	if (ctl_stick == STICK_DPAD) {
+		if (ax < -STICK_DEAD) b |= PSP_CTRL_LEFT;
+		if (ax > STICK_DEAD) b |= PSP_CTRL_RIGHT;
+		if (ay < -STICK_DEAD) b |= PSP_CTRL_UP;
+		if (ay > STICK_DEAD) b |= PSP_CTRL_DOWN;
+	} else if (ctl_stick == STICK_MOUSE) {   // pointer speed grows with the tilt: fine aim near the centre
+		float v[2] = { 0, 0 };
+		int t[2] = { ax, ay };
+		for (int i = 0; i < 2; i++) {
+			int m = t[i] < 0 ? -t[i] : t[i];
+			if (m <= STICK_DEAD / 2) continue;
+			float n = (m - STICK_DEAD / 2) / (128.0f - STICK_DEAD / 2);
+			v[i] = (n * n * 2.2f + n * 0.4f) * (t[i] < 0 ? -1 : 1);
+		}
+		mouse_x += v[0];
+		mouse_y += v[1];
+		if (mouse_x < 0) mouse_x = 0;
+		if (mouse_x > TIC80_WIDTH - 1) mouse_x = TIC80_WIDTH - 1;
+		if (mouse_y < 0) mouse_y = 0;
+		if (mouse_y > TIC80_HEIGHT - 1) mouse_y = TIC80_HEIGHT - 1;
+	}
 	if (ctl_block) { ctl_block &= b; b &= ~ctl_block; }
+	pointer_on = ctl_stick == STICK_MOUSE;
+	pointer_x = (int)mouse_x;
+	pointer_y = (int)mouse_y;
+	if (ctl_stick == STICK_MOUSE) {
+		in.mouse.x = (u8)((int)mouse_x + TIC80_OFFSET_LEFT);
+		in.mouse.y = (u8)((int)mouse_y + TIC80_OFFSET_TOP);
+		in.mouse.left = !!(b & ctl_click[0]);
+		in.mouse.right = !!(b & ctl_click[1]);
+		in.mouse.middle = !!(b & ctl_click[2]);
+	}
 	pad_now = b;
 	const unsigned int quit = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START;
 	if ((b & quit) == quit) exit_requested = 1;
@@ -927,7 +1065,7 @@ int main(int argc, char* argv[]) {
 		}
 		if (first) { first = 0; lr_milestone("first_frame"); }
 		ticks++;
-		if ((ticks & 63) == 0) pmem_save(0);
+		if ((ticks & 63) == 0) { pmem_save(0); seen_flush(); }
 
 		uint32_t used = (uint32_t)(sceKernelGetSystemTimeWide() - t0);
 		busy += used;
@@ -964,6 +1102,7 @@ int main(int argc, char* argv[]) {
 #endif
 	}
 
+	seen_flush();
 	pmem_save(1);
 	psp_leave(home_requested ? "home" : "quit");
 }
