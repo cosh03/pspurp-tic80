@@ -638,9 +638,7 @@ static void seen_flush(void) {
 	FILE* f = fopen(path, "a");
 	if (!f) { seen_btn_done |= nb; seen_mouse_done |= nm; for (int i = 0; i < 4; i++) seen_key_done[i] |= tic_psp_seen_key[i]; return; }
 	if (fresh) fputs("# PSPURP: inputs the game polled while playing (TIC-80 player)\n", f);
-	for (int k = 0; k < 8 && seen_lines < 64; k++)
-		if (nb & (1u << k)) { fprintf(f, "tic:%s\n", tic_pad_names[k]); seen_lines++; }
-	seen_btn_done |= tic_psp_seen_btn & 0xFF;
+	// mouse and keys first: they are the ones no button may send (the PSP editors list the first 24 lines)
 	if (nm && seen_lines < 64) { fputs("mouse:1\n", f); seen_lines++; }
 	seen_mouse_done |= tic_psp_seen_mouse;
 	for (int k = 1; k < 128 && seen_lines < 64; k++) {
@@ -651,6 +649,9 @@ static void seen_flush(void) {
 		seen_key_done[k >> 5] |= 1u << (k & 31);
 	}
 	for (int i = 0; i < 4; i++) seen_key_done[i] |= tic_psp_seen_key[i];
+	for (int k = 0; k < 8 && seen_lines < 64; k++)
+		if (nb & (1u << k)) { fprintf(f, "tic:%s\n", tic_pad_names[k]); seen_lines++; }
+	seen_btn_done |= tic_psp_seen_btn & 0xFF;
 	fclose(f);
 }
 
