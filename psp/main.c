@@ -36,6 +36,7 @@
 #include "core/core.h"
 #include "psp_exec.h"
 #include "lastrun.h"
+#include "cardfile.h"
 #include "pspurp_controls.h"
 #include "pspurp_flip.h"
 #ifdef BENCH
@@ -204,16 +205,19 @@ static int home_watchdog(SceSize a, void* b) {
 	lr_line("note", "HOME: the main loop did not leave within 3 s");
 	psp_leave("home");
 }
+// Sleep: no card write may run across it (HW 2026-12-04: a write across a suspend + wake lost the card's whole free
+// space). lr_suspend takes the card locks, syncs and keeps them until resume + 500 ms; pmem waits until then.
 static int power_callback(int unknown, int flags, void* arg) {
-	if (flags & (PSP_POWER_CB_SUSPENDING | PSP_POWER_CB_STANDBY)) suspended = 1;
-	else if (flags & PSP_POWER_CB_RESUME_COMPLETE) suspended = 0;
+	if (flags & (PSP_POWER_CB_SUSPENDING | PSP_POWER_CB_STANDBY)) { suspended = 1; lr_suspend(1); }
+	else if (flags & PSP_POWER_CB_RESUME_COMPLETE) { lr_suspend(0); suspended = 0; }
 	return 0;
 }
 static int callback_thread(SceSize a, void* b) {
 	int cbid = sceKernelCreateCallback("tic exit", exit_callback, NULL);
 	sceKernelRegisterExitCallback(cbid);
 	int pcb = sceKernelCreateCallback("tic power", power_callback, NULL);
-	scePowerRegisterCallback(-1, pcb);
+	if (scePowerRegisterCallback(-1, pcb) < 0)
+		for (int slot = 0; slot < 16; slot++) if (scePowerRegisterCallback(slot, pcb) >= 0) break;
 	sceKernelSleepThreadCB();
 	return 0;
 }
@@ -638,8 +642,9 @@ static void seen_flush(void) {
 		nb &= ~seen_btn_done;
 		nm = nm && !seen_mouse_done;
 	} else fresh = 0;
+	if (!lr_card_begin("controls-seen.txt", 1000000)) { if (fresh) seen_loaded = 0; return; }   /* asleep / low memory: next time */
 	FILE* f = fopen(path, "a");
-	if (!f) { seen_btn_done |= nb; seen_mouse_done |= nm; for (int i = 0; i < 4; i++) seen_key_done[i] |= tic_psp_seen_key[i]; return; }
+	if (!f) { lr_card_end(); seen_btn_done |= nb; seen_mouse_done |= nm; for (int i = 0; i < 4; i++) seen_key_done[i] |= tic_psp_seen_key[i]; return; }
 	if (fresh) fputs("# PSPURP: inputs the game polled while playing (TIC-80 player)\n", f);
 	// mouse and keys first: they are the ones no button may send (the PSP editors list the first 24 lines)
 	if (nm && seen_lines < 64) { fputs("mouse:1\n", f); seen_lines++; }
@@ -656,6 +661,7 @@ static void seen_flush(void) {
 		if (nb & (1u << k)) { fprintf(f, "tic:%s\n", tic_pad_names[k]); seen_lines++; }
 	seen_btn_done |= tic_psp_seen_btn & 0xFF;
 	fclose(f);
+	lr_card_end();
 }
 
 // Built at start and again when the HOME menu signals new controls (stage 3, live: reload = 1).
@@ -867,10 +873,9 @@ static void pmem_save(int force) {
 		if (!t) { memcpy(pmem_saved, m->ram->persistent.data, sizeof pmem_saved); return; }
 		fclose(t);
 	}
-	FILE* f = fopen(pmem_path, "wb");
-	if (!f) { lr_line("note", "pmem: could not write"); return; }
-	fwrite(m->ram->persistent.data, 1, sizeof pmem_saved, f);
-	fclose(f);
+	// card-safe (cardfile.c): not asleep, not below the memory floor, one card writer, .new + rename; when the card
+	// is off the data stays in RAM and the main loop writes it once allowed (card_write_retry)
+	card_write_file(pmem_path, m->ram->persistent.data, (int)sizeof pmem_saved);
 	memcpy(pmem_saved, m->ram->persistent.data, sizeof pmem_saved);
 }
 
@@ -1096,7 +1101,7 @@ int main(int argc, char* argv[]) {
 			lr_stats(st);
 			lr_t0 = now; ticks0 = ticks; draws0 = draws; worst = 0; busy = 0; present_us = 0; ge_frames = cpu_frames = 0;
 		}
-		if (suspended) pmem_save(1);
+		card_write_retry(0);   // memory floor poll + deferred pmem writes (no pmem write while asleep: lr_suspend)
 #ifdef BENCH   // the end of the scripted run: a line for the bench, 2 s for its screenshot, then leave
 		if (ticks >= BENCH_TICKS || now - bench_t0 >= 40000000ull) {
 			lr_printf("bench_done", "ticks=%u secs=%u", (unsigned)ticks, (unsigned)((now - bench_t0) / 1000000));
@@ -1108,6 +1113,8 @@ int main(int argc, char* argv[]) {
 
 	seen_flush();
 	pmem_save(1);
+	card_write_retry(1);
+	if (card_write_pending()) lr_printf("error", "%d card write(s) still deferred at exit (asleep or low memory)", card_write_pending());
 	psp_leave(home_requested ? "home" : "quit");
 }
 

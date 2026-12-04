@@ -10,7 +10,7 @@ CORE_SRC = $(U)/src/tic.c $(U)/src/cart.c $(U)/src/tools.c $(U)/src/fontmap.c $(
            $(U)/src/fftdata.c $(U)/src/vqtdata.c $(U)/src/ext/fft.c $(U)/src/ext/vqt.c $(U)/src/ext/vqt_kernel.c \
            $(U)/vendor/blip-buf/blip_buf.c
 LUA_SRC  = $(filter-out $(U)/vendor/lua/lua.c $(U)/vendor/lua/luac.c,$(wildcard $(U)/vendor/lua/*.c))
-PSP_SRC  = main.c lua_alloc.c lastrun.c psp_exec.c pspurp_flip.c pspurp_controls.c
+PSP_SRC  = main.c lua_alloc.c lastrun.c cardfile.c psp_exec.c pspurp_flip.c pspurp_controls.c
 
 OBJS = $(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(PSP_SRC))
 
