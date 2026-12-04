@@ -45,6 +45,9 @@
 PSP_MODULE_INFO("TIC80", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-2048);
+PSP_HEAP_THRESHOLD_SIZE_KB(3072);   // this PSPSDK ignores a negative heap size: the heap is the largest free block minus
+                                    // this threshold (default 512 KB). 3 MB stay outside it: thread stacks, audio and the
+                                    // PSPURP HOME menu's 272 KB overlay (without it HOME fell through to the XMB dialog)
 PSP_MAIN_THREAD_STACK_SIZE_KB(512);   // Lua parser/compiler recursion on big carts
 
 #ifndef PSP_GIT_VERSION
@@ -1064,7 +1067,7 @@ int main(int argc, char* argv[]) {
 			draw_skips++;
 			skipped_last++;
 		}
-		if (first) { first = 0; lr_milestone("first_frame"); }
+		if (first) { first = 0; lr_milestone("first_frame"); lr_printf("mem", "after_init free_kb=%u max_kb=%u (the HOME menu overlay needs a 272 KB block)", (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)sceKernelMaxFreeMemSize() / 1024); }
 		ticks++;
 		if ((ticks & 63) == 0) { pmem_save(0); seen_flush(); }
 
