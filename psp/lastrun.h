@@ -37,8 +37,9 @@ int lr_suspended(void);
 int lr_mem_low(void);                 /* 1 below the floor; polls sceKernelTotalFreeMemSize at most every 250 ms */
 int lr_card_ok(void);                 /* not suspended, not below the floor, extra gate ok */
 void lr_set_gate(int (*ok)(void));    /* optional extra condition for card writes (0 = stdout only) */
-/* save / config write: 1 = both card locks held (call lr_card_end after the close/rename), 0 = not now: keep the data
- * dirty and retry later. Never call lr_line / lr_printf while holding it. */
+/* save / config write: 1 = both card locks and the shared PSPURP card lock (pspurp_cardlock.h, HOME menu plugin) held
+ * (call lr_card_end after the close/rename, from the same thread), 0 = not now: keep the data dirty and retry later.
+ * Never call lr_line / lr_printf while holding it, never from the power callback. */
 int lr_card_begin(const char *who, unsigned timeout_us);
 void lr_card_end(void);
 void lr_tty_line(const char *a, const char *b);   /* one line to stdout, never the card */

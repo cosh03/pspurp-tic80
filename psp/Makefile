@@ -11,7 +11,7 @@ CORE_SRC = $(U)/src/tic.c $(U)/src/cart.c $(U)/src/tools.c $(U)/src/fontmap.c $(
            $(U)/src/ext/kiss_fft.c $(U)/src/ext/kiss_fftr.c \
            $(U)/vendor/blip-buf/blip_buf.c
 LUA_SRC  = $(filter-out $(U)/vendor/lua/lua.c $(U)/vendor/lua/luac.c,$(wildcard $(U)/vendor/lua/*.c))
-PSP_SRC  = main.c fft_psp.c lua_alloc.c lastrun.c cardfile.c psp_exec.c pspurp_flip.c pspurp_controls.c
+PSP_SRC  = main.c fft_psp.c lua_alloc.c lastrun.c cardfile.c psp_exec.c pspurp_flip.c pspurp_controls.c pspurp_cardlock.c
 
 OBJS = $(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(PSP_SRC))
 
@@ -41,13 +41,16 @@ ASFLAGS = $(CFLAGS)
 LIBDIR =
 # Import-table fix (see fake08-psp PSP_PORT.md): pull these ThreadMan/Utils stubs in the FIRST link pass so each
 # library's stubs stay contiguous for psp-fixup-imports. check-imports.py verifies the result.
+# PSPURP card lock (pspurp_cardlock.c, shared with the HOME menu plugin): every Memory Stick write call of the program,
+# libc's too, goes through its wrappers (lock per call, opens for writing refused below 1 MB free user memory)
 LDFLAGS = -Wl,-u,sceKernelCreateLwMutex,-u,sceKernelDeleteLwMutex,-u,sceKernelLockLwMutex,-u,sceKernelUnlockLwMutex \
           -Wl,-u,sceKernelTryLockLwMutex,-u,sceKernelReferLwMutexStatusByID \
           -Wl,-u,sceKernelReferSemaStatus,-u,sceKernelReferThreadStatus,-u,sceKernelDeleteThread,-u,sceKernelExitThread \
           -Wl,-u,sceKernelDeleteMsgPipe,-u,sceKernelSendMsgPipe,-u,sceKernelTrySendMsgPipe \
           -Wl,-u,sceKernelReceiveMsgPipe,-u,sceKernelTryReceiveMsgPipe,-u,sceKernelReferMsgPipeStatus \
           -Wl,-u,sceKernelUtilsMt19937Init,-u,sceKernelUtilsMt19937UInt,-u,sceKernelLibcGettimeofday \
-          -Wl,--wrap=exit,--wrap=abort
+          -Wl,--wrap=exit,--wrap=abort \
+          -Wl,--wrap=sceIoOpen,--wrap=sceIoClose,--wrap=sceIoWrite,--wrap=sceIoRemove,--wrap=sceIoRename,--wrap=sceIoMkdir,--wrap=sceIoRmdir
 LIBS = -lpng -lz -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm
 
 EXTRA_TARGETS = EBOOT.PBP
@@ -77,6 +80,8 @@ $(U)/src/core/draw.o: CFLAGS += -fsingle-precision-constant
 # doubles); alloca for kiss_fft scratch buffers (only non-2/3/5 sizes would use them: no malloc per butterfly)
 $(U)/src/ext/vqt.o $(U)/src/ext/vqt_kernel.o fft_psp.o: CFLAGS += -fsingle-precision-constant
 $(U)/src/ext/kiss_fft.o $(U)/src/ext/kiss_fftr.o: CFLAGS += -DKISS_FFT_USE_ALLOCA
+
+pspurp_cardlock.o: CFLAGS += -DPCL_WRAP
 
 -include $(OBJS:.o=.d)
 
