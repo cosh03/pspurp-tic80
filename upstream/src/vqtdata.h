@@ -3,7 +3,14 @@
 #include "tic80_config.h"
 
 #define VQT_BINS     120
+#ifdef TIC80_FFT_PSP
+// PSP: the output runs at 24000 Hz; 4096 samples = ~171 ms, close to upstream's window at half the cost
+#define VQT_FFT_SIZE    4096
+#define VQT_SAMPLE_RATE 24000.0f
+#else
 #define VQT_FFT_SIZE 8192 // 8192 samples at 44100 Hz (~186 ms window)
+#define VQT_SAMPLE_RATE 44100.0f
+#endif
 
 // VQT frequency range
 // Use a musical base note for exact semitone alignment across bins.

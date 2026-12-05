@@ -51,7 +51,7 @@ bool VQT_Open(void)
         .numBins = VQT_BINS,
         .minFreq = VQT_MIN_FREQ,
         .maxFreq = VQT_MAX_FREQ,
-        .sampleRate = 44100.0f, // Standard TIC-80 sample rate
+        .sampleRate = VQT_SAMPLE_RATE,
         .windowType = VQT_WINDOW_HAMMING,
         .sparsityThreshold = VQT_SPARSITY_THRESHOLD};
 
@@ -101,7 +101,7 @@ void VQT_ApplyKernels(const float* fftReal, const float* fftImag)
         }
 
         // Calculate magnitude with gain boost
-        vqtData[bin] = (float)(sqrt(real * real + imag * imag) * 2.0f); // Match FFT gain factor
+        vqtData[bin] = sqrtf(real * real + imag * imag) * 2.0f; // Match FFT gain factor
 
         // Check for NaN or Inf
         if(!isfinite(vqtData[bin]))
@@ -318,6 +318,7 @@ void VQT_Close(void)
 double tic_api_vqt(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     // Validate bin range
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS)
         return 0.0;
@@ -329,6 +330,7 @@ double tic_api_vqt(tic_mem* memory, s32 bin)
 double tic_api_vqts(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     // Validate bin range
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS)
         return 0.0;
@@ -341,6 +343,7 @@ double tic_api_vqts(tic_mem* memory, s32 bin)
 double tic_api_vqtr(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     // Validate bin range
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS)
         return 0.0;
@@ -352,6 +355,7 @@ double tic_api_vqtr(tic_mem* memory, s32 bin)
 double tic_api_vqtrs(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     // Validate bin range
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS)
         return 0.0;
@@ -364,6 +368,7 @@ double tic_api_vqtrs(tic_mem* memory, s32 bin)
 double tic_api_vqtw(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS) return 0.0;
     return vqtWhiteData[bin] / vqtWhitePeakSmoothValue;
 }
@@ -371,6 +376,7 @@ double tic_api_vqtw(tic_mem* memory, s32 bin)
 double tic_api_vqtsw(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS) return 0.0;
     return vqtWhiteNormalizedData[bin];
 }
@@ -378,6 +384,7 @@ double tic_api_vqtsw(tic_mem* memory, s32 bin)
 double tic_api_vqtrw(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS) return 0.0;
     return vqtWhiteData[bin];
 }
@@ -385,6 +392,7 @@ double tic_api_vqtrw(tic_mem* memory, s32 bin)
 double tic_api_vqtrsw(tic_mem* memory, s32 bin)
 {
     (void)memory;
+    VQT_PSP_ENSURE();
     if(!fftEnabled || !vqtEnabled || bin < 0 || bin >= VQT_BINS) return 0.0;
     return vqtWhiteSmoothingData[bin];
 }

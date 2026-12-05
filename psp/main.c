@@ -34,6 +34,8 @@
 #include "script.h"
 #include "tools.h"
 #include "core/core.h"
+#include "fftdata.h"
+#include "ext/fft.h"
 #include "psp_exec.h"
 #include "lastrun.h"
 #include "cardfile.h"
@@ -63,6 +65,7 @@ PSP_MAIN_THREAD_STACK_SIZE_KB(512);   // Lua parser/compiler recursion on big ca
 // and blip_end_frame's assert aborted the game after 1-2 minutes. The rate must be a multiple of 60.
 #define RATE 24000
 _Static_assert(RATE % 60 == 0, "TIC-80 reads RATE/60 samples per tick: RATE must be a multiple of 60");
+_Static_assert(RATE == FFT_PSP_RATE, "fft_psp.c / vqt kernels assume the output rate");
 #ifndef STATS_US
 #define STATS_US 30000000
 #endif
@@ -272,6 +275,12 @@ static int audio_main(SceSize a, void* b) {
 		while (ring_w - ring_r < OUT_FRAMES) synth_frame();
 		for (int i = 0; i < OUT_FRAMES; i++) out[i] = ring[(ring_r + i) & (RING_FRAMES - 1)];
 		ring_r += OUT_FRAMES;
+		if (FFT_PspActive) {   // fft()/vqt() feed: the block as played, one copy (the transforms run on the main thread)
+			uint32_t fw = FFT_PspRingW;
+			memcpy(&FFT_PspRing[fw & (FFT_PSP_RING - 1)], out, sizeof outbuf[0]);
+			__asm__ volatile("" ::: "memory");
+			FFT_PspRingW = fw + OUT_FRAMES;
+		}
 		sceKernelDcacheWritebackRange(out, sizeof outbuf[0]);
 		if (!reserved) {
 			sceKernelDelayThread(100000);
@@ -1084,7 +1093,7 @@ int main(int argc, char* argv[]) {
 			uint32_t dt = (uint32_t)(now - lr_t0);
 			unsigned f10 = (unsigned)((uint64_t)(draws - draws0) * 10000000 / dt);
 			unsigned t10 = (unsigned)((uint64_t)(ticks - ticks0) * 10000000 / dt);
-			char st[320];
+			char st[384];
 #ifdef PSP_GCSTATS
 			extern unsigned int psp_gc_us;
 			unsigned gcp = (unsigned)((uint64_t)psp_gc_us * 100 / dt);
@@ -1092,11 +1101,14 @@ int main(int argc, char* argv[]) {
 #else
 			unsigned gcp = 0;
 #endif
-			snprintf(st, sizeof st, "fps=%u.%u ticks=%u.%u busy=%u%% video=%u%% snd=%u%% gc=%u%% ge_frames=%u cpu_frames=%u worst_ms=%u silent=%u audio_err=%u resyncs=%u free_kb=%u heap_used_kb=%u slab_kb=%u",
+			snprintf(st, sizeof st, "fps=%u.%u ticks=%u.%u busy=%u%% video=%u%% snd=%u%% gc=%u%% ge_frames=%u cpu_frames=%u worst_ms=%u silent=%u audio_err=%u resyncs=%u free_kb=%u heap_used_kb=%u slab_kb=%u fft=%u%% vqt=%u%% vqt_init_ms=%u",
 			         f10 / 10, f10 % 10, t10 / 10, t10 % 10, (unsigned)(busy * 100 / dt),
 			         (unsigned)(present_us * 100 / dt), (unsigned)((uint64_t)synth_us * 100 / dt), gcp, (unsigned)ge_frames, (unsigned)cpu_frames, (unsigned)(worst / 1000),
 			         (unsigned)audio_stale, (unsigned)audio_errors, (unsigned)resyncs,
-			         (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)mallinfo().uordblks / 1024, psp_lua_slab_kb());
+			         (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)mallinfo().uordblks / 1024, psp_lua_slab_kb(),
+			         (unsigned)((uint64_t)FFT_PspUs * 100 / dt), (unsigned)((uint64_t)FFT_PspVqtUs * 100 / dt),
+			         (unsigned)(FFT_PspVqtInitUs / 1000));
+			FFT_PspUs = FFT_PspVqtUs = 0;
 			synth_us = 0;
 			lr_stats(st);
 			lr_t0 = now; ticks0 = ticks; draws0 = draws; worst = 0; busy = 0; present_us = 0; ge_frames = cpu_frames = 0;

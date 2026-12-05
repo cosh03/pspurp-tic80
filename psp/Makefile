@@ -7,10 +7,11 @@ CORE_SRC = $(U)/src/tic.c $(U)/src/cart.c $(U)/src/tools.c $(U)/src/fontmap.c $(
            $(U)/src/tilesheet.c $(U)/src/script.c \
            $(U)/src/core/core.c $(U)/src/core/draw.c $(U)/src/core/io.c $(U)/src/core/sound.c \
            $(U)/src/api/lua.c $(U)/src/api/luaapi.c $(U)/src/api/parse_note.c $(U)/src/ext/png.c \
-           $(U)/src/fftdata.c $(U)/src/vqtdata.c $(U)/src/ext/fft.c $(U)/src/ext/vqt.c $(U)/src/ext/vqt_kernel.c \
+           $(U)/src/fftdata.c $(U)/src/vqtdata.c $(U)/src/ext/vqt.c $(U)/src/ext/vqt_kernel.c \
+           $(U)/src/ext/kiss_fft.c $(U)/src/ext/kiss_fftr.c \
            $(U)/vendor/blip-buf/blip_buf.c
 LUA_SRC  = $(filter-out $(U)/vendor/lua/lua.c $(U)/vendor/lua/luac.c,$(wildcard $(U)/vendor/lua/*.c))
-PSP_SRC  = main.c lua_alloc.c lastrun.c cardfile.c psp_exec.c pspurp_flip.c pspurp_controls.c
+PSP_SRC  = main.c fft_psp.c lua_alloc.c lastrun.c cardfile.c psp_exec.c pspurp_flip.c pspurp_controls.c
 
 OBJS = $(patsubst %.c,%.o,$(CORE_SRC) $(LUA_SRC) $(PSP_SRC))
 
@@ -25,7 +26,7 @@ OPT ?= -O2 -g
 # luaV_execute 9.6 KB; at -O2 (7.5 / 7.6 KB) EMUUROM's world build took 21.4 s instead of 23.3 s on hardware.
 # PPSSPP counts instructions, not cache misses, and cannot show this.
 HOT_OPT ?= -O2
-DEFS = -D__PSP__ -DTIC_BUILD_WITH_LUA -DTIC_RUNTIME_STATIC -DLUA_COMPAT_5_2 -DBUILD_DEPRECATED -DTIC80_FFT_UNSUPPORTED \
+DEFS = -D__PSP__ -DTIC_BUILD_WITH_LUA -DTIC_RUNTIME_STATIC -DLUA_COMPAT_5_2 -DBUILD_DEPRECATED -DTIC80_FFT_PSP \
        -DPSP_GIT_VERSION=\"$(GIT_VERSION)\"
 ifeq ($(LUA32),1)
 DEFS += -DLUA_32BITS
@@ -72,6 +73,10 @@ gen/runtime_versions.h:
 
 # float literals in the rasterisers stay single precision (no soft-float double maths on the PSP)
 $(U)/src/core/draw.o: CFLAGS += -fsingle-precision-constant
+# fft/vqt (fft_psp.c replaces upstream ext/fft.c = miniaudio capture): single-precision math (the PSP FPU has no
+# doubles); alloca for kiss_fft scratch buffers (only non-2/3/5 sizes would use them: no malloc per butterfly)
+$(U)/src/ext/vqt.o $(U)/src/ext/vqt_kernel.o fft_psp.o: CFLAGS += -fsingle-precision-constant
+$(U)/src/ext/kiss_fft.o $(U)/src/ext/kiss_fftr.o: CFLAGS += -DKISS_FFT_USE_ALLOCA
 
 -include $(OBJS:.o=.d)
 

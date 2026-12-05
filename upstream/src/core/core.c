@@ -468,7 +468,9 @@ void tic_core_tick(tic_mem* tic, tic_tick_data* data)
 
     core->data = data;
 
-#ifndef TIC80_FFT_UNSUPPORTED
+#if defined(TIC80_FFT_PSP)
+    FFT_PspTick(); // transforms run lazily on the cart's first fft*/vqt* call of the tick
+#elif !defined(TIC80_FFT_UNSUPPORTED)
     if(fftEnabled)
     {
         FFT_GetFFT(fftData);

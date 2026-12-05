@@ -19,7 +19,9 @@ float fftRawSmoothingData[FFT_SIZE] = {0};
 
 bool fftEnabled = false;
 
+#ifndef __PSP__
 #define FFT_DEBUG
+#endif
 
 FFT_LogLevel g_currentLogLevel = FFT_LOG_DEBUG;
 

@@ -1,6 +1,10 @@
 #pragma once
 #include <stdbool.h>
 #define FFT_SIZE 1024
+#ifdef TIC80_FFT_PSP
+#define FFT_PSP_RATE 24000   // the PSP front end's output rate (psp/main.c RATE)
+#define FFT_PSP_RING 8192    // output frames kept for analysis (power of two, multiple of the 512-frame block)
+#endif
 #include "vqtdata.h"
 #define AUDIO_BUFFER_SIZE (VQT_FFT_SIZE > FFT_SIZE * 2 ? VQT_FFT_SIZE : FFT_SIZE * 2)
 extern float fPeakMinValue;

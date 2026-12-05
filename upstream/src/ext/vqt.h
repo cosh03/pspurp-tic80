@@ -15,3 +15,11 @@ void VQT_Close(void);
 
 // Apply VQT kernels to FFT output
 void VQT_ApplyKernels(const float* fftReal, const float* fftImag);
+
+#ifdef TIC80_FFT_PSP
+// lazy: builds the kernels on the first call, runs the transform once per tick (psp/fft_psp.c)
+void VQT_PspEnsure(void);
+#define VQT_PSP_ENSURE() VQT_PspEnsure()
+#else
+#define VQT_PSP_ENSURE() ((void)0)
+#endif
