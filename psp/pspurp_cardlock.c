@@ -62,10 +62,19 @@ int pcl_state(void) { return pcl_linked() ? pcl_cwState(0) : 0; }
 
 static unsigned ms_now(void) { return sceKernelGetSystemTimeLow() / 1000; }
 
-/* the local fallback: recursive per thread */
+/* the local fallback: recursive per thread. A holder that ended with it taken (a thread killed in a write) is noticed
+ * by the next waiter, which takes it over (the plugin's lock does the same: pspurp-menu src/cardio.c). */
 static SceUID lsema = -1;
 static volatile SceUID lowner;
 static volatile int ldepth;
+static int thread_gone(SceUID t) {
+	SceKernelThreadInfo i;
+	memset(&i, 0, sizeof i);
+	i.size = sizeof i;
+	int r = sceKernelReferThreadStatus(t, &i);
+	if (r < 0) return r == (int)0x80020198;   /* SCE_KERNEL_ERROR_UNKNOWN_THID: deleted; any other error: assume alive */
+	return (i.status & (PSP_THREAD_STOPPED | PSP_THREAD_KILLED)) != 0;
+}
 static int local_lock(int ms) {
 	SceUID me = sceKernelGetThreadId();
 	if (lowner == me) { ldepth++; return 1; }
@@ -73,11 +82,21 @@ static int local_lock(int ms) {
 		SceUID s = sceKernelCreateSema("pspurp cardlock", 0, 1, 1, NULL);
 		if (lsema < 0) lsema = s;
 	}
-	int r;
-	if (ms == 0) r = sceKernelPollSema(lsema, 1);
-	else if (ms < 0) r = sceKernelWaitSema(lsema, 1, NULL);
-	else { SceUInt to = (SceUInt)ms * 1000; r = sceKernelWaitSema(lsema, 1, &to); }
-	if (r < 0) return 0;
+	unsigned t0 = ms_now();
+	for (;;) {
+		int r;
+		if (ms == 0) r = sceKernelPollSema(lsema, 1);
+		else {
+			int left = ms < 0 ? 250 : ms - (int)(ms_now() - t0);
+			if (left <= 0) return 0;
+			SceUInt to = (SceUInt)(left > 250 ? 250 : left) * 1000;
+			r = sceKernelWaitSema(lsema, 1, &to);
+		}
+		if (r >= 0) break;
+		SceUID o = lowner;
+		if (o && o != me && thread_gone(o) && lowner == o) break;   /* its count stays taken: ours now */
+		if (ms == 0) return 0;
+	}
 	lowner = me; ldepth = 1;
 	return 1;
 }

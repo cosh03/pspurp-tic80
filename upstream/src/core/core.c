@@ -1158,7 +1158,7 @@ bool tic_core_psp_layers(tic_mem* tic, const tic_vram** v0, const tic_vram** v1)
 // two palettes, offsets and the clear colour of layer 1, read after that row's callbacks like the CPU blit.
 // The player then draws the 4-bit screens with the GE, one CLUT per run of equal rows. The border is not
 // recorded (the PSP shows only the 240x136 screen). bank_a/bank_b: the two physical screen buffers.
-void tic_core_psp_rows(tic_mem* tic, tic_psp_row* rows, const tic_vram** bank_a, const tic_vram** bank_b)
+bool tic_core_psp_rows(tic_mem* tic, tic_psp_row* rows, const tic_vram** bank_a, const tic_vram** bank_b)
 {
     tic_core* core = (tic_core*)tic;
     tic_blit_callback clb = {.scanline = scanline, .border = border, .menu = NULL};
@@ -1204,5 +1204,7 @@ void tic_core_psp_rows(tic_mem* tic, tic_psp_row* rows, const tic_vram** bank_a,
     if(callbacks)
         for(s32 row = TIC80_FULLHEIGHT - TIC80_MARGIN_BOTTOM; row < TIC80_FULLHEIGHT; ++row)
             clb.border(tic, row, clb.data);
+
+    return callbacks;
 }
 #endif

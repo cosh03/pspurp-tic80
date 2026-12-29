@@ -37,6 +37,7 @@ static void copyn(char *dst, const char *src, int n, int len) {   /* n chars of 
     dst[i] = 0;
 }
 static int is_sp(int ch) { return ch == ' ' || ch == '\t'; }
+static int hexval(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1; }
 static int append(char *out, int pos, int len, const char *s) {
     while (*s && pos < len - 1) out[pos++] = *s++;
     if (len > 0) out[pos < len ? pos : len - 1] = 0;
@@ -142,7 +143,7 @@ const char *pspurp_controls_default_preset(const char *engine) {
     static const char *const map[][2] = {
         { "love", "love-gamepad" }, { "pico8", "pico8-symbols" }, { "tic80", "tic80-default" },
         { "ags", "ags-default" }, { "easyrpg", "easyrpg-default" }, { "rpgmaker", "easyrpg-default" },
-        { "bitsy", "bitsy-default" }, { "retro", "retro-default" },
+        { "bitsy", "bitsy-default" }, { "retro", "retro-default" }, { "godot", "godot-default" },
     };
     unsigned i;
     if (!engine) return 0;
@@ -307,6 +308,20 @@ int pspurp_action_label(const pspurp_action *a, char *out, int len) {
     if (pctl_strieq(k, "tic") || pctl_strieq(k, "retro")) {
         if (g[0] && !g[1]) { pos = append(out, 0, len, "Button "); return cap_word(out, pos, len, g); }
         return cap_word(out, 0, len, g);
+    }
+    if (pctl_strieq(k, "act")) {
+        /* Godot InputMap action, percent-encoded ("move%20left"); the built-in ui_* actions without the prefix */
+        char name[sizeof a->arg];
+        int n = 0, h1, h2;
+        if (!g[0]) return append(out, 0, len, "-");
+        if (lc(g[0]) == 'u' && lc(g[1]) == 'i' && g[2] == '_' && g[3]) g += 3;
+        while (*g && n < (int)sizeof name - 1) {
+            if (g[0] == '%' && (h1 = hexval(g[1])) >= 0 && (h2 = hexval(g[2])) >= 0) { name[n++] = (char)(h1 * 16 + h2); g += 3; }
+            else name[n++] = *g++;
+        }
+        name[n] = 0;
+        if ((r = lookup(out, 0, len, word_labels, sizeof word_labels / sizeof word_labels[0], name)) >= 0) return r;
+        return cap_word(out, 0, len, name);
     }
     /* rpg:, bitsy:, ags: and any other engine word */
     if ((r = lookup(out, 0, len, word_labels, sizeof word_labels / sizeof word_labels[0], g)) >= 0) return r;

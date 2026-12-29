@@ -59,6 +59,24 @@ static inline s32 getLuaNumber(lua_State* lua, s32 index)
 // saturate where the value has the top bit set.
 static inline u32 getLuaColor(lua_State* lua, s32 index)
 {
+#if defined(__PSP__)
+    // PSP: float -> s64 is libgcc's __fixsfdi, which goes through soft-float doubles (~15% of the frame in
+    // line/circ-heavy carts, a few hundred cycles per call). Integers and floats in s32 range convert directly
+    // (same result: truncation, then the low 32 bits); integers also stay exact above 2^24.
+    if(index > 0)
+    {
+        const TValue* o = lua->ci->func + index;
+        if(o < lua->top)
+        {
+            if(ttisinteger(o)) return (u32)ivalue(o);
+            if(ttisfloat(o))
+            {
+                lua_Number f = fltvalue(o);
+                if(f > (lua_Number)-2147483648.0f && f < (lua_Number)2147483648.0f) return (u32)(s32)f;
+            }
+        }
+    }
+#endif
     return (u32)(s64)lua_tonumber(lua, index);
 }
 

@@ -484,6 +484,38 @@ static void draw_pointer(int x, int y) {
 }
 
 // Draw the TIC-80 screen into a free buffer and latch it for the next vblank.
+#ifdef BENCH   // corpus sweep: the drawn 480x272 frame as <game dir>/shot_<name>.ppm (after the GE finished it)
+static void* bench_fb;
+static void bench_dump(const char* name) {
+	// GE block transfers to RAM in 16-row strips: PPSSPP keeps the framebuffer on the host GPU and only writes it
+	// back to emulated VRAM for transfers like this one (plain CPU reads of VRAM saw zeros)
+	static u32 strip[16 * 480] __attribute__((aligned(64)));
+	static unsigned char rows[16 * 480 * 3];
+	char path[300];
+	if (!bench_fb) return;
+	snprintf(path, sizeof path, "%s/shot_%s.ppm", game_dir, name);
+	SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	if (fd < 0) { lr_printf("bench_shot", "%s open failed %08X", name, (unsigned)fd); return; }
+	char hdr[32];
+	int n = snprintf(hdr, sizeof hdr, "P6 480 272 255\n");
+	sceIoWrite(fd, hdr, n);
+	void* fb = (void*)((uintptr_t)bench_fb & 0x1FFFFFFF);   // physical VRAM address for the GE
+	const u32* s = (const u32*)((uintptr_t)strip | 0x40000000);
+	for (int y0 = 0; y0 < 272; y0 += 16) {
+		sceKernelDcacheWritebackInvalidateRange(strip, sizeof strip);
+		sceGuStart(GU_DIRECT, gu_list);
+		sceGuCopyImage(GU_PSM_8888, 0, y0, 480, 16, BUF_W, fb, 0, 0, 480, strip);
+		sceGuTexSync();
+		sceGuFinish();
+		sceGuSync(0, 0);
+		unsigned char* o = rows;
+		for (int i = 0; i < 16 * 480; i++) { u32 p = s[i]; *o++ = p & 255; *o++ = (p >> 8) & 255; *o++ = (p >> 16) & 255; }
+		sceIoWrite(fd, rows, o - rows);
+	}
+	sceIoClose(fd);
+}
+#endif
+
 static void video_present(void) {
 	const u32* src = NULL;
 	int two = 0;
@@ -495,8 +527,9 @@ static void video_present(void) {
 		bank_b = &((tic_core*)tic)->state.vbank.mem;
 		bank_copy(0, bank_a);
 		bank_copy(1, bank_b);
-		tic_core_psp_rows((tic_mem*)tic, psp_rows, &bank_a, &bank_b);
-		if (!bank_same(0, bank_a) || !bank_same(1, bank_b)) {
+		// without SCN/BDR nothing runs between the copy and the rows: the 2x16 KB compare can only match
+		int ran_callbacks = tic_core_psp_rows((tic_mem*)tic, psp_rows, &bank_a, &bank_b);
+		if (ran_callbacks && (!bank_same(0, bank_a) || !bank_same(1, bank_b))) {
 			// SCN/BDR wrote to the screen: the CPU blit reads each row after its callback; use it from now on
 			lr_line("note", "screen written from SCN/BDR: CPU blit from now on");
 			cpu_blit_only = 1;
@@ -521,6 +554,9 @@ static void video_present(void) {
 		cpu_frames++;
 	}
 	void* buf = pspurp_flip_next_draw(&flip);   // neither on screen nor latched: never waits
+#ifdef BENCH
+	bench_fb = buf;
+#endif
 	sceGuStart(GU_DIRECT, gu_list);
 	sceGuDrawBufferList(GU_PSM_8888, pspurp_flip_vram_off(buf), BUF_W);
 	if (!src) {
@@ -847,10 +883,16 @@ static u64 counter_base;   // time() counts from the cart start (float32 Lua num
 // busy-wait loops, only a few microseconds stale.
 static u64 counter_cached;
 static unsigned counter_calls;
+#ifdef BENCH   // the virtual clock of tools/bench/hostrun.c (16.667 ms per tick + 1 us per call): time() matches
+static unsigned bench_tick;   // the host run tick for tick, so both runs show the same frames at the same tick
+static u64 counter(void* d) { (void)counter_cached; return (u64)bench_tick * 16667 + counter_calls++; }
+static s32 bench_tstamp(tic_mem* m) { return (s32)(BENCH_EPOCH + bench_tick / 60); }   // as hostrun: no wall clock
+#else
 static u64 counter(void* d) {
 	if ((counter_calls++ & 7) == 0) counter_cached = sceKernelGetSystemTimeWide() - counter_base;
 	return counter_cached;
 }
+#endif
 static u64 freq(void* d) { return 1000000; }
 
 // ---------------------------------------------------------------------------------------------
@@ -998,6 +1040,9 @@ int main(int argc, char* argv[]) {
 	tic->callback.error = on_error;
 	tic->callback.exit = on_cart_exit;
 	tic80_load(tic, cart, size);
+#ifdef BENCH
+	((tic_core*)tic)->api.tstamp = bench_tstamp;
+#endif
 	free(cart);
 	lr_milestone("cart_parsed");
 	{	// the "script:" tag (any comment style); TIC-80 runs untagged carts as Lua
@@ -1060,6 +1105,10 @@ int main(int argc, char* argv[]) {
 
 		tic80_input in = read_input();
 		counter_calls = 0;
+#ifdef BENCH
+		bench_tick = ticks;
+		int bench_shot = bench_is_shot(ticks + 1);   // this tick's frame gets dumped: never skip its draw
+#endif
 		// a late tick skips the screen conversion + GE draw (the cart still runs every tick)
 		if (first) lr_milestone("first_tick_start");   // compiles the code + runs the cart's top level, then TIC()
 		tic80_tick_noblit(tic, in, counter, freq);
@@ -1071,6 +1120,9 @@ int main(int argc, char* argv[]) {
 		// so drawing every tick would slow the game itself down). Only when skipping can help: a tick that alone
 		// takes longer than a frame can never catch up to 60 ticks/s, and skipping its draw only showed every 3rd
 		// tick (EMUUROM on the PSP: 11 ticks/s shown at 4 fps). Those ticks are all drawn.
+#ifdef BENCH
+		if (bench_shot) late = 0;
+#endif
 		if (first || !late || skipped_last >= 2 || tick_us > 16000) {
 			skipped_last = 0;
 			uint32_t p0 = sceKernelGetSystemTimeLow();
@@ -1084,6 +1136,9 @@ int main(int argc, char* argv[]) {
 		if (first) { first = 0; lr_milestone("first_frame"); lr_printf("mem", "after_init free_kb=%u max_kb=%u (the HOME menu overlay needs a 272 KB block)", (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)sceKernelMaxFreeMemSize() / 1024); }
 		ticks++;
 		if ((ticks & 63) == 0) { pmem_save(0); seen_flush(); }
+#ifdef BENCH
+		if (bench_shot) { char nm[16]; snprintf(nm, sizeof nm, "%u", (unsigned)ticks); bench_dump(nm); }
+#endif
 
 		uint32_t used = (uint32_t)(sceKernelGetSystemTimeWide() - t0);
 		busy += used;
@@ -1117,6 +1172,10 @@ int main(int argc, char* argv[]) {
 #ifdef BENCH   // the end of the scripted run: a line for the bench, 2 s for its screenshot, then leave
 		if (ticks >= BENCH_TICKS || now - bench_t0 >= 40000000ull) {
 			lr_printf("bench_done", "ticks=%u secs=%u", (unsigned)ticks, (unsigned)((now - bench_t0) / 1000000));
+			if (!bench_is_shot(ticks)) {   // the time cap: this tick's frame (drawn again if it was skipped)
+				if (skipped_last) video_present();
+				bench_dump("end");
+			}
 			sceKernelDelayThread(2000000);
 			exit_requested = 1;
 		}

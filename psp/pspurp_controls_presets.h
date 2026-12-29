@@ -176,5 +176,8 @@
     "L = retro:l\n" \
     "R = retro:r\n" \
     "START = retro:start\n" \
-    "SELECT = retro:select\n"
+    "SELECT = retro:select\n" \
+    "[godot-default]\n" \
+    "engine = godot\n" \
+    "name = Godot default\n"
 #endif

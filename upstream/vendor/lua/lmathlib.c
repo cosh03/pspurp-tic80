@@ -23,6 +23,10 @@
 #define PI	(l_mathop(3.141592653589793238462643383279502884))
 
 
+#if defined(BENCH_RAND)   /* tools/bench sweeps only: one portable generator for host and PSP */
+#include "../../../tools/bench/bench_rand.h"
+#endif
+
 #if !defined(l_rand)		/* { */
 #if defined(LUA_USE_POSIX)
 #define l_rand()	random()

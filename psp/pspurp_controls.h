@@ -6,7 +6,7 @@
  *
  * controls.cfg (ms0:/PSP/GAME/PSPURP/games/<id>/controls.cfg) is a flat "key = value" file:
  *     version = 1
- *     engine  = love                    love | pico8 | tic80 | ags | easyrpg | bitsy | retro
+ *     engine  = love                    love | pico8 | tic80 | ags | easyrpg | bitsy | retro | godot
  *     preset  = love-keyboard           the preset it was made from (inputs not listed come from it)
  *     name    = LÖVE keyboard           shown in the HOME menu / launcher
  *     stick   = analog                  dpad | mouse | analog | off   (empty = the player's default)

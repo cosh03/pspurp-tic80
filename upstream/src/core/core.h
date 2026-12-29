@@ -270,5 +270,6 @@ typedef struct
     u8 clear1;
     bool swapped;   // layer 0 is the vbank memory (vbank(1) was active), layer 1 the RAM screen
 } tic_psp_row;
-void tic_core_psp_rows(tic_mem* tic, tic_psp_row* rows, const tic_vram** bank_a, const tic_vram** bank_b);
+// returns whether SCN/BDR callbacks ran (only they can change the screens while the rows are recorded)
+bool tic_core_psp_rows(tic_mem* tic, tic_psp_row* rows, const tic_vram** bank_a, const tic_vram** bank_b);
 #endif

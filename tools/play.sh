@@ -3,6 +3,9 @@
 # Cart = rig games/<id>/<id>.tic, started through pspurp-launch.txt (CHAIN=1: through the chaintest launcher
 # stand-in with argv cart + return). Steps: wait:S kd:KEY ku:KEY tap:KEY shot:NAME
 # PPSSPP keys: z=Cross x=Circle a=Square s=Triangle space=Start Return=Select q/w=L/R arrows.
+# Profiling (prof:N): the JIT only stops at block/sync points, so its samples pile up on the vblank wait. Use
+# CPUCORE=0 (interpreter: exact PCs) and CPUSPEED=40 (MHz; the PSP runs ~99% busy like a real Slim on heavy carts),
+# e.g. CPUCORE=0 CPUSPEED=40 play.sh out id "wait:8 tap:z prof:60 wait:70". The ini is restored afterwards.
 OUT=$1; ID=$2; STEPS=$3; mkdir -p $OUT
 ROOT=$(cd "$(dirname "$0")/.." && pwd); [ -f "$ROOT/local.env" ] && . "$ROOT/local.env"
 W=${PSPURP_WORKSPACE:-$(dirname "$ROOT")}   # workspace holding the sibling repos + emulator rigs
@@ -19,6 +22,12 @@ else
   printf 'rom=%s\nreturn=none\n' $CART > $G/players/tic80/pspurp-launch.txt; START=$G/players/tic80/EBOOT.PBP
 fi
 export HOME=$B/home
+INI=$M/PSP/SYSTEM/ppsspp.ini
+if [ -n "$CPUCORE$CPUSPEED" ]; then
+  cp $INI $OUT/ppsspp.ini.orig
+  [ -n "$CPUCORE" ] && sed -i "s/^CPUCore = .*/CPUCore = $CPUCORE/" $INI
+  [ -n "$CPUSPEED" ] && sed -i "s/^CPUSpeed = .*/CPUSpeed = $CPUSPEED/" $INI
+fi
 Xvfb :94 -screen 0 1024x768x24 >/dev/null 2>&1 & XP=$!; sleep 1
 DISPLAY=:94 PPSSPPSDL --windowed --log=$OUT/ppsspp.log $START >/dev/null 2>&1 & PP=$!
 sleep 3; WID=$(DISPLAY=:94 xdotool search --pid $PP 2>/dev/null | tail -1)
@@ -35,5 +44,6 @@ for s in $STEPS; do
   kill -0 $PP 2>/dev/null || { echo "EMULATOR EXITED at $s"; break; }
 done
 kill $PP 2>/dev/null; sleep 1; kill -9 $PP 2>/dev/null; kill $XP 2>/dev/null
+[ -f $OUT/ppsspp.ini.orig ] && cp $OUT/ppsspp.ini.orig $INI
 cp $G/games/$ID/lastrun.log $OUT/ 2>/dev/null; cp $G/chain/chaintest.log $OUT/ 2>/dev/null
 cp $M/PSP/AUDIO/*.wav $OUT/ 2>/dev/null; ls $G/games/$ID/ > $OUT/gamedir.txt; true
